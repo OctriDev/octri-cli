@@ -563,13 +563,13 @@ function renderRunReport(manifest: RunManifest, destination: string): void {
     },
     {
       header: "size",
-      value: (l) => (l.totalBytes > 0 ? bytes(l.totalBytes) : dim("—")),
+      value: (l) => (l.totalBytes > 0 ? bytes(l.totalBytes) : dim("-")),
       align: "right",
       flex: 6,
     },
     {
       header: "fingerprint",
-      value: (l) => dim(l.fingerprint?.slice(0, 12) ?? "—"),
+      value: (l) => dim(l.fingerprint?.slice(0, 12) ?? "-"),
       flex: 3,
     },
   ]);

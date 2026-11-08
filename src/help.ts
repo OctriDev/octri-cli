@@ -183,6 +183,18 @@ const GROUPS: Group[] = [
       { usage: "monitoring alerts", description: "Rules (create · delete · evaluate)" },
       { usage: "monitoring checks", description: "Synthetics (run · generate)" },
       {
+        usage: "monitoring slos",
+        description: "Targets vs the window (set <tx> --p95 · delete, --fail)",
+      },
+      {
+        usage: "monitoring incidents",
+        description: "Status page (create · post · resolve · update · delete)",
+      },
+      {
+        usage: "monitoring announcements",
+        description: "Status page banners (create · update · delete)",
+      },
+      {
         usage: "monitoring sourcemaps upload",
         description: "Upload *.map for JS/Dart stacks",
       },
@@ -259,6 +271,10 @@ const GROUPS: Group[] = [
       },
       { usage: "docs changelog", description: "Project changelog" },
       {
+        usage: "docs releases",
+        description: "API Studio release history (--version, --page)",
+      },
+      {
         usage: "mcp tools",
         description: "The project's published MCP tool catalogue",
       },
@@ -270,8 +286,26 @@ const GROUPS: Group[] = [
       { usage: "mcp calls", description: "Latest tool calls" },
       {
         usage: "mcp score",
-        description: "Tool quality out of 10 (--tool, --all, --fail-under 7)",
+        description: "Tool quality out of 10 (--tool, --fail-under 7 · ignore · restore)",
       },
+      {
+        usage: "mcp domain",
+        description: "Hosted server's custom host (set · verify · remove)",
+      },
+      {
+        usage: "mcp installations",
+        description: "Stored-key connections (create · update · rotate · revoke)",
+      },
+      {
+        usage: "mcp connections",
+        description: "Who is signed in (revoke · mine · forget)",
+      },
+      {
+        usage: "mcp audit",
+        description: "Attempted writes (--tool, --outcome · export --format csv)",
+      },
+      { usage: "mcp changes", description: "What agents were told changed" },
+      { usage: "mcp outages", description: "Tools behind a failing endpoint (--fail, also on unknown)" },
       {
         usage: "mcp workflows",
         description: "Guides turned into workflow tools (--guide, --stale)",
@@ -286,7 +320,7 @@ const GROUPS: Group[] = [
       },
       {
         usage: "mcp package",
-        description: "npm and PyPI packages under your name (download · publish, --pypi)",
+        description: "npm and PyPI packages (download --target bundle|docker|worker · publish)",
       },
       {
         usage: "mcp serve",

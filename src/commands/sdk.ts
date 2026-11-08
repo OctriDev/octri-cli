@@ -61,7 +61,7 @@ export async function sdkLanguages(ctx: Context): Promise<void> {
     heading(`Languages ${dim(`(${languages.length})`)}`);
     table(languages, [
       { header: "id", value: (l) => bold(l.id), flex: 3 },
-      { header: "name", value: (l) => l.name ?? dim("—"), flex: 3 },
+      { header: "name", value: (l) => l.name ?? dim("-"), flex: 3 },
       {
         header: "preferences",
         value: (l) =>
@@ -192,7 +192,7 @@ export async function sdkOperations(ctx: Context): Promise<void> {
       { header: "path", value: (o) => o.path, flex: 1, minWidth: 20 },
       {
         header: "operationId",
-        value: (o) => dim(o.operationId ?? "—"),
+        value: (o) => dim(o.operationId ?? "-"),
         flex: 4,
       },
       {
@@ -597,7 +597,7 @@ export async function sdkArtifacts(ctx: Context): Promise<void> {
           header: "publish",
           value: (a) =>
             a.publishStatus === undefined
-              ? dim("—")
+              ? dim("-")
               : statusLabel(a.publishStatus),
           flex: 5,
         },
@@ -1015,11 +1015,11 @@ function methodColor(method: string): string {
 
 /** Compact one-line rendering for arbitrary settings values. */
 function renderValue(value: unknown): string {
-  if (value === null || value === undefined) return dim("—");
+  if (value === null || value === undefined) return dim("-");
   if (typeof value === "boolean") return value ? green("true") : dim("false");
   if (typeof value === "object") {
     const json = JSON.stringify(value);
-    if (json === undefined) return dim("—");
+    if (json === undefined) return dim("-");
     return dim(json.length > 72 ? `${json.slice(0, 71)}…` : json);
   }
   if (typeof value === "string") return value;
@@ -1027,7 +1027,7 @@ function renderValue(value: unknown): string {
     return value.toString();
   }
   if (typeof value === "symbol") return value.description ?? "Symbol";
-  return dim("—");
+  return dim("-");
 }
 
 /** Reads `a.b.c` out of a nested object. */

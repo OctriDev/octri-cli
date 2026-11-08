@@ -262,9 +262,17 @@ Reads are open. The operations you cannot take back are refused unless you
 start the server with the flag for them:
 
 ```bash
-octri mcp serve --allow-publish   # publishing SDKs, your MCP package, or the drafted docs nav
-octri mcp serve --allow-delete    # deleting specs, components or webhooks
+octri mcp serve --allow-publish   # publishing SDKs, your MCP package or the drafted docs nav;
+                                  # writing the public status page; setting the MCP domain
+octri mcp serve --allow-delete    # deleting specs, components, webhooks, incidents,
+                                  # announcements or SLOs; revoking MCP installations
+                                  # and sign-ins; removing the MCP domain
 ```
+
+Installations of your hosted MCP server are created, given a new credential
+or token, and opened to more people only from the CLI or the dashboard. Each
+of those would pass a secret through the assistant, or let text it read widen
+access. An assistant can still tighten an installation's limits.
 
 Tool failures come back as tool results rather than protocol errors, so an
 assistant can read the message and correct itself.

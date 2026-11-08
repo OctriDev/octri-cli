@@ -35,10 +35,10 @@ export async function keysList(ctx: Context): Promise<void> {
       keys,
       [
         { header: "name", value: (k) => bold(k.name), flex: 2, minWidth: 16 },
-        { header: "prefix", value: (k) => dim(k.prefix ?? "—"), flex: 5 },
+        { header: "prefix", value: (k) => dim(k.prefix ?? "-"), flex: 5 },
         { header: "last used", value: (k) => relativeTime(k.lastUsedAt), flex: 5 },
         { header: "expires", value: (k) => expiry(k.expiresAt), flex: 5 },
-        { header: "created by", value: (k) => dim(k.createdBy ?? "—"), flex: 5 },
+        { header: "created by", value: (k) => dim(k.createdBy ?? "-"), flex: 5 },
         { header: "id", value: (k) => dim(k.id), flex: 7, minWidth: 24 },
       ],
       { emptyMessage: "No API keys yet. Run `octri keys create <name>`." },

@@ -50,6 +50,8 @@ const BOOLEAN_FLAGS = new Set([
   "enable",
   "disable",
   "pypi",
+  "read-only",
+  "fail",
 ]);
 
 const ALIASES: Record<string, string> = {

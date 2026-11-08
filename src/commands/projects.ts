@@ -63,9 +63,9 @@ export async function projectsShow(ctx: Context): Promise<void> {
     heading(project.name);
     keyValues([
       ["id", project.id],
-      ["slug", project.slug ?? dim("—")],
-      ["description", project.description ?? dim("—")],
-      ["docs", project.docsUrl ?? dim("—")],
+      ["slug", project.slug ?? dim("-")],
+      ["description", project.description ?? dim("-")],
+      ["docs", project.docsUrl ?? dim("-")],
       ["created", relativeTime(project.createdAt)],
     ]);
   });

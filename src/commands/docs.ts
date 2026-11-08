@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 
-import { flagBool, flagString } from "../args.js";
+import { flagBool, flagNumber, flagString } from "../args.js";
 import * as api from "../api.js";
 import type { Context } from "../context.js";
 import { bold, dim, green, red, yellow } from "../ui/ansi.js";
@@ -36,7 +36,7 @@ export async function docsPages(ctx: Context): Promise<void> {
       [
         { header: "slug", value: (p) => bold(p.slug), flex: 2, minWidth: 16 },
         { header: "title", value: (p) => p.title, flex: 1, minWidth: 16 },
-        { header: "type", value: (p) => dim(p.type ?? "—"), flex: 5 },
+        { header: "type", value: (p) => dim(p.type ?? "-"), flex: 5 },
         { header: "updated", value: (p) => relativeTime(p.updatedAt), flex: 5 },
       ],
       { emptyMessage: "No generated pages. Push a spec first." },
@@ -84,10 +84,59 @@ export async function docsChangelog(ctx: Context): Promise<void> {
     }
     for (const entry of entries) {
       line(
-        `  ${bold(entry.version ?? entry.title ?? "—")} ${dim(relativeTime(entry.createdAt))}`,
+        `  ${bold(entry.version ?? entry.title ?? "-")} ${dim(relativeTime(entry.createdAt))}`,
       );
       if (entry.summary !== undefined) line(dim(`    ${entry.summary}`));
     }
+  });
+}
+
+/**
+ * `octri docs releases [--page 1] [--limit 10] [--version 1.2.0]`
+ *
+ * The API Studio's release history, newest first, with the live one marked.
+ * `--version` prints one release's notes. Read only: a release is claimed by
+ * the studio's Publish, which promotes the pages it records.
+ */
+export async function docsReleases(ctx: Context): Promise<void> {
+  const projectId = ctx.projectId();
+  const page = flagNumber(ctx.args, "page") ?? 1;
+  const limit = flagNumber(ctx.args, "limit") ?? 10;
+  if (!Number.isInteger(page) || page < 1) throw new Error("--page is a whole number from 1.");
+  // The API's page cap (DOCS_RELEASE_MAX_PAGE_SIZE); past it the request is refused.
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error("--limit is a whole number from 1 to 50.");
+  const version = flagString(ctx.args, "version");
+  const result = await withSpinner("Loading docs releases", () =>
+    api.listDocsReleases(ctx.client, projectId, page, limit),
+  );
+
+  if (version !== undefined) {
+    const release = result.releases.find((r) => r.version === version) ?? (result.latest?.version === version ? result.latest : undefined);
+    if (release === undefined) throw new Error(`No release ${version} on page ${page}. Try --page.`);
+    emit({ projectId, release }, () => {
+      heading(`${bold(release.version)} ${dim(`${relativeTime(release.publishedAt)} · ${release.publishedByName}`)}`);
+      for (const item of release.items) line(`  ${dim(item.kind.padEnd(10))} ${item.title}${item.detail === "" ? "" : dim(`  ${item.detail}`)}`);
+      if (release.changelog.trim() !== "") {
+        line();
+        for (const text of release.changelog.trim().split("\n")) line(`  ${text}`);
+      }
+    });
+    return;
+  }
+
+  emit({ projectId, ...result }, () => {
+    heading(`Docs releases ${dim(`(${result.total}, page ${result.page} of ${Math.max(result.totalPages, 1)})`)}`);
+    table(
+      result.releases,
+      [
+        { header: "version", value: (r) => (r.id === result.latest?.id ? `${bold(r.version)} ${green("live")}` : bold(r.version)), flex: 5 },
+        { header: "published", value: (r) => relativeTime(r.publishedAt), flex: 5 },
+        { header: "by", value: (r) => r.publishedByName, flex: 3 },
+        { header: "changes", value: (r) => dim(r.items.map((i) => i.title).join(", ")), flex: 1, minWidth: 20 },
+      ],
+      { emptyMessage: "No releases yet. Publish from the API Studio records the first." },
+    );
+    if (result.page < result.totalPages) note(`Older: octri docs releases --page ${result.page + 1}`);
   });
 }
 
@@ -106,7 +155,8 @@ export async function mcpTools(ctx: Context): Promise<void> {
         { header: "tool", value: (t) => bold(t.name), flex: 2, minWidth: 18 },
         {
           header: "description",
-          value: (t) => dim(t.description ?? ""),
+          // The first line only: a line break inside a cell breaks the table.
+          value: (t) => dim((t.description ?? "").split("\n")[0] ?? ""),
           flex: 1,
           minWidth: 20,
         },
@@ -349,7 +399,7 @@ export async function docsVersions(ctx: Context): Promise<void> {
           flex: 9,
         },
         { header: "version", value: (v) => bold(v.version), flex: 4, minWidth: 10 },
-        { header: "label", value: (v) => v.versionLabel ?? dim("—"), flex: 3 },
+        { header: "label", value: (v) => v.versionLabel ?? dim("-"), flex: 3 },
         {
           header: "endpoints",
           value: (v) => String(v.endpointCount ?? 0),

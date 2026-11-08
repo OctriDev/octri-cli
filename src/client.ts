@@ -15,6 +15,24 @@ import { fetchWithProxy } from "./proxy.js";
 
 // ─── Errors ───────────────────────────────────────────────────────────────────
 
+/** `.` or `..`, as the URL parser reads them, `%2e` spellings included. */
+const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i;
+
+/**
+ * Refuses a request path that would land somewhere other than it reads.
+ *
+ * Ids are interpolated into paths, so an id holding `#` drops the rest of the
+ * path (fetch never sends a fragment) and a `..` segment climbs out of it: either
+ * sends the request to a different route. A query string after `?` is allowed,
+ * since download paths build their own; a stray `?` only shortens the path.
+ */
+export function assertPlainPath(path: string): void {
+  const pathname = path.split("?", 1)[0] ?? "";
+  if (path.includes("#") || pathname.split("/").some((segment) => DOT_SEGMENT.test(segment))) {
+    throw new Error(`Refusing a request path that would change route: ${JSON.stringify(path)}.`);
+  }
+}
+
 export class ApiError extends Error {
   constructor(
     override readonly message: string,
@@ -189,6 +207,7 @@ export class OctriClient {
   // ── Internals ───────────────────────────────────────────────────────────────
 
   private buildUrl(path: string, query: RequestOptions["query"]): string {
+    assertPlainPath(path);
     const url = new URL(
       `${this.settings.apiUrl}${path.startsWith("/") ? path : `/${path}`}`,
     );

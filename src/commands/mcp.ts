@@ -239,22 +239,45 @@ export async function mcpPackage(ctx: Context): Promise<void> {
   });
 }
 
-/** `octri mcp package download [--pypi] [--out dir]`: the files a publish would send, zipped. */
+/** What `--target` saves beside the package zip, and the name each falls back to. */
+const DEPLOY_TARGETS: Record<api.McpDeployTarget, { label: string; pattern: RegExp; fallback: string }> = {
+  bundle: { label: "MCP Bundle", pattern: /^[A-Za-z0-9._-]+\.mcpb$/, fallback: "mcp-server.mcpb" },
+  docker: { label: "Docker build context", pattern: /^[A-Za-z0-9._-]+\.tar\.gz$/, fallback: "mcp-server-docker.tar.gz" },
+  worker: { label: "Cloudflare Worker project", pattern: /^[A-Za-z0-9._-]+\.zip$/, fallback: "mcp-server-worker.zip" },
+};
+
+/**
+ * `octri mcp package download [--out dir] [--pypi] [--target bundle|docker|worker] [--group <slug>]`
+ *
+ * The files a publish would send, zipped, by default; `--target` takes the same server as an MCP
+ * Bundle (`--group` narrows it to one tool group) or a self-hosting project.
+ * All are built from the tools agents are served now.
+ */
 export async function mcpPackageDownload(ctx: Context): Promise<void> {
   const projectId = ctx.projectId();
   const out = resolvePath(flagString(ctx.args, "out") ?? ".");
+  const target = flagString(ctx.args, "target");
+  if (target !== undefined && !(target in DEPLOY_TARGETS)) {
+    throw new Error(`--target is one of ${Object.keys(DEPLOY_TARGETS).join(", ")}.`);
+  }
+  const group = flagString(ctx.args, "group");
+  if (group !== undefined && target !== "bundle") throw new Error("--group narrows a bundle: pass --target bundle.");
   const registry = flagBool(ctx.args, "pypi") ? "pypi" : "npm";
-  const { bytes: zip, filename } = await withSpinner("Downloading MCP package", () =>
-    api.downloadMcpPackage(ctx.client, projectId, registry),
+  const deploy = target === undefined ? undefined : DEPLOY_TARGETS[target as api.McpDeployTarget];
+  const { bytes: zip, filename } = await withSpinner(`Downloading ${deploy?.label ?? "MCP package"}`, () =>
+    deploy === undefined
+      ? api.downloadMcpPackage(ctx.client, projectId, registry)
+      : api.downloadMcpDeployArtifact(ctx.client, projectId, target as api.McpDeployTarget, group),
   );
 
   mkdirSync(out, { recursive: true });
   // The API names the file after the package command, which is already a
   // plain slug; anything else falls back to a fixed name.
+  const pattern = deploy?.pattern ?? /^[A-Za-z0-9._-]+\.zip$/;
   const name =
-    filename !== undefined && /^[A-Za-z0-9._-]+\.zip$/.test(filename)
+    filename !== undefined && pattern.test(filename)
       ? filename
-      : "mcp-package.zip";
+      : (deploy?.fallback ?? "mcp-package.zip");
   const path = join(out, name);
   writeFileSync(path, zip);
   emit({ projectId, path, bytes: zip.length }, () =>
@@ -380,12 +403,13 @@ export async function mcpScore(ctx: Context): Promise<void> {
         const label = finding.severity === "high" ? red("high") : finding.severity === "medium" ? yellow("medium") : dim(finding.severity);
         line();
         line(`  ${label}  ${finding.message}`);
+        line(dim(`    key ${finding.key}`));
         for (const suggestion of finding.suggestions ?? []) {
           const target = suggestion.target.kind === "field" ? `input ${suggestion.target.inputName ?? ""}` : suggestion.target.kind;
           line(`    ${dim(`${target}${suggestion.needsEdit ? ", read first" : ""}:`)} ${suggestion.after}`);
         }
       }
-      note("Accept fixes on the MCP page; Publish ships them to agents.");
+      note("Accept fixes on the MCP page; Publish ships them to agents. octri mcp score ignore <key> dismisses one.");
     });
   } else {
     const shown = flagBool(ctx.args, "all") ? report.tools : report.tools.slice(0, 15);
@@ -427,6 +451,31 @@ export async function mcpScore(ctx: Context): Promise<void> {
     process.exitCode = 1;
   }
 }
+
+/**
+ * `octri mcp score ignore <key>` / `octri mcp score restore <key>`
+ *
+ * Dismisses a finding (or brings it back) by the key `--tool` prints. Only the
+ * score moves: what agents are served is unchanged, so there is no Publish.
+ */
+async function setFindingIgnored(ctx: Context, ignored: boolean): Promise<void> {
+  const projectId = ctx.projectId();
+  const [key] = ctx.args.positionals;
+  if (key === undefined) {
+    throw new Error(`Usage: octri mcp score ${ignored ? "ignore" : "restore"} <finding key>  (octri mcp score --tool <name> prints keys)`);
+  }
+  const { report, ignored: list } = await withSpinner(ignored ? "Dismissing the finding" : "Restoring the finding", () =>
+    api.setMcpQualityIgnored(ctx.client, projectId, key, ignored),
+  );
+  emit({ projectId, key, ignored, score: report.score, dismissed: list }, () =>
+    success(
+      `${ignored ? "Dismissed" : "Restored"}. Score ${bold(`${scoreText(report.score)} / 10`)} ${gradeLabel(report.grade)} ${dim(`(${list.length} dismissed)`)}`,
+    ),
+  );
+}
+
+export const mcpScoreIgnore = (ctx: Context): Promise<void> => setFindingIgnored(ctx, true);
+export const mcpScoreRestore = (ctx: Context): Promise<void> => setFindingIgnored(ctx, false);
 
 const WORKFLOW_STATUS: Record<api.GuideWorkflowPublished["status"], string> = {
   current: green("up to date"),

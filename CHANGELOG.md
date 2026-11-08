@@ -1,5 +1,58 @@
 # Changelog
 
+## Unreleased
+
+Commands, and matching MCP tools, for dashboard features the CLI could not
+reach.
+
+- `octri mcp domain`: put the hosted MCP server on your own host, show the DNS
+  records, verify them, and remove the host.
+- `octri mcp installations`: create, update, rotate the token of, and revoke
+  stored-key installations, and list who signed in through one. The secret is
+  read from `--secret-env VAR`, from stdin with `--stdin`, or asked for, never
+  from a flag value. The installation token prints once.
+- `octri mcp connections`: list and sign out people signed in through Octri
+  sign-in (`revoke <id>`, or `revoke --all --yes`), and see or end your own
+  (`mine`, `forget`).
+- `octri mcp audit`: the attempted-writes log, filtered by tool, outcome,
+  source, person and date; `export` saves it as CSV or JSON.
+- `octri mcp changes` and `octri mcp outages`: the change notices agents were
+  given, and which tools sit behind a failing endpoint. `--fail` exits 1 for
+  CI while any is, and while the monitor cannot be reached.
+- `octri mcp score ignore <key>` and `restore <key>`: dismiss a finding. Only
+  the score moves. `--tool` now prints each finding's key.
+- `octri mcp package download --target bundle|docker|worker`: the MCP Bundle
+  (`--group` for one tool group) and the self-hosting Docker and Worker projects.
+- `octri monitoring incidents` and `announcements`: write the public status
+  page. Incidents take a timeline (`post`, `resolve`); both apply at once.
+- `octri monitoring slos`: set and remove per-transaction targets, and see each
+  one against the window (`--fail` exits 1 on a breach).
+- `octri docs releases`: the API Studio's release history, read only.
+- MCP tools for each. Reads: `octri_get_mcp_domain`, `octri_verify_mcp_domain`,
+  `octri_list_mcp_installations`, `octri_list_mcp_connections`,
+  `octri_list_mcp_audit`, `octri_get_mcp_changes`, `octri_get_mcp_outages`,
+  `octri_get_mcp_quality`, `octri_list_incidents`, `octri_list_announcements`,
+  `octri_list_slos` and `octri_list_docs_releases`. Writes anyone may run:
+  `octri_restrict_mcp_installation` (only tightens limits),
+  `octri_set_mcp_finding_ignored` and `octri_set_slo`. Behind
+  `--allow-publish`: `octri_create_incident`, `octri_post_incident_update`,
+  `octri_update_incident`, `octri_save_announcement` and
+  `octri_set_mcp_domain`. Behind `--allow-delete`: `octri_remove_mcp_domain`,
+  `octri_revoke_mcp_installation`, `octri_revoke_mcp_connection`,
+  `octri_delete_incident`, `octri_delete_announcement` and `octri_delete_slo`.
+  Creating an installation, replacing its credential, rotating its token and
+  widening its access stay CLI and dashboard only.
+- Security: `octri mcp serve` refuses any `project_id` or other `*_id` argument
+  that is not a plain id. Before, an id such as `<project>/nav/publish#` turned
+  an ungated tool's request into a gated one, such as publishing the docs nav
+  without `--allow-publish` or rotating an installation token and handing the
+  new token to the agent. The client also refuses any request path holding `#`
+  or a `..` segment.
+- Security: MCP tools never return the address of an installation with link
+  access, since that address alone lets anyone use the stored credential. The
+  CLI still prints it for the operator. A doc page slug is now encoded into its
+  request path.
+
 ## 1.0.7
 
 Commands, and matching MCP tools, for what Octri shipped since 1.0.6. All of

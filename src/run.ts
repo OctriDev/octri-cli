@@ -22,7 +22,9 @@ import * as github from "./commands/github.js";
 import * as jobs from "./commands/jobs.js";
 import * as keys from "./commands/keys.js";
 import * as mcp from "./commands/mcp.js";
+import * as mcpHosted from "./commands/mcp-hosted.js";
 import * as monitoring from "./commands/monitoring.js";
+import * as monitoringStatus from "./commands/monitoring-status.js";
 import * as orgs from "./commands/orgs.js";
 import * as projects from "./commands/projects.js";
 import * as sdk from "./commands/sdk.js";
@@ -150,13 +152,15 @@ const ROUTES: Record<string, Handler> = {
   "docs pages": docs.docsPages,
   "docs show": docs.docsShow,
   "docs changelog": docs.docsChangelog,
+  "docs releases": docs.docsReleases,
   "mcp tools": docs.mcpTools,
   "mcp usage": mcp.mcpUsage,
   "mcp calls": mcp.mcpCalls,
-  "mcp score": mcp.mcpScore,
   "mcp workflows": mcp.mcpWorkflows,
   "mcp plugin": mcp.mcpPlugin,
   "mcp test": mcp.mcpTest,
+  "mcp changes": mcpHosted.mcpChanges,
+  "mcp outages": mcpHosted.mcpOutages,
 
   // webhooks
   webhooks: webhooks.webhooksList,
@@ -233,6 +237,73 @@ const SUBROUTES: Record<string, SubGroup> = {
       show: mcp.mcpPackage,
       download: mcp.mcpPackageDownload,
       publish: mcp.mcpPackagePublish,
+    },
+  },
+  "mcp score": {
+    default: "report",
+    actions: { report: mcp.mcpScore, ignore: mcp.mcpScoreIgnore, restore: mcp.mcpScoreRestore },
+  },
+  "mcp domain": {
+    default: "show",
+    actions: {
+      show: mcpHosted.mcpDomain,
+      set: mcpHosted.mcpDomainSet,
+      verify: mcpHosted.mcpDomainVerify,
+      remove: mcpHosted.mcpDomainRemove,
+    },
+  },
+  "mcp installations": {
+    default: "list",
+    actions: {
+      list: mcpHosted.mcpInstallations,
+      create: mcpHosted.mcpInstallationCreate,
+      update: mcpHosted.mcpInstallationUpdate,
+      credential: mcpHosted.mcpInstallationCredential,
+      rotate: mcpHosted.mcpInstallationRotate,
+      revoke: mcpHosted.mcpInstallationRevoke,
+      connections: mcpHosted.mcpInstallationConnections,
+    },
+  },
+  "mcp connections": {
+    default: "list",
+    actions: {
+      list: mcpHosted.mcpConnections,
+      revoke: mcpHosted.mcpConnectionRevoke,
+      mine: mcpHosted.mcpConnectionsMine,
+      forget: mcpHosted.mcpConnectionForget,
+    },
+  },
+  "mcp audit": {
+    default: "list",
+    actions: { list: mcpHosted.mcpAudit, export: mcpHosted.mcpAuditExport },
+  },
+  "monitoring incidents": {
+    default: "list",
+    actions: {
+      list: monitoringStatus.monitoringIncidents,
+      show: monitoringStatus.monitoringIncidentShow,
+      create: monitoringStatus.monitoringIncidentCreate,
+      post: monitoringStatus.monitoringIncidentPost,
+      resolve: monitoringStatus.monitoringIncidentResolve,
+      update: monitoringStatus.monitoringIncidentUpdate,
+      delete: monitoringStatus.monitoringIncidentDelete,
+    },
+  },
+  "monitoring announcements": {
+    default: "list",
+    actions: {
+      list: monitoringStatus.monitoringAnnouncements,
+      create: monitoringStatus.monitoringAnnouncementCreate,
+      update: monitoringStatus.monitoringAnnouncementUpdate,
+      delete: monitoringStatus.monitoringAnnouncementDelete,
+    },
+  },
+  "monitoring slos": {
+    default: "list",
+    actions: {
+      list: monitoringStatus.monitoringSlos,
+      set: monitoringStatus.monitoringSloSet,
+      delete: monitoringStatus.monitoringSloDelete,
     },
   },
   "monitoring sourcemaps": {

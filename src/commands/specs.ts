@@ -129,7 +129,7 @@ export async function specsStatus(ctx: Context): Promise<void> {
       ["endpoints", String(status.spec.endpointCount ?? 0)],
       ["current", status.spec.isCurrent === true ? "yes" : "no"],
       ["generation", status.generation.overallStatus],
-      ["docs", status.project.docsUrl ?? "—"],
+      ["docs", status.project.docsUrl ?? "-"],
     ]);
     line();
     heading("Pipeline");

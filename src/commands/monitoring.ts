@@ -37,7 +37,7 @@ import { table } from "../ui/table.js";
 /** Windowed reads all accept the same shorthand; the proxy validates it. */
 const DEFAULT_RANGE = "24h";
 
-function range(ctx: Context): string {
+export function range(ctx: Context): string {
   return flagString(ctx.args, "range") ?? DEFAULT_RANGE;
 }
 
@@ -54,19 +54,19 @@ function level(value: string | undefined): string {
     case "warning":
       return yellow(value);
     case undefined:
-      return dim("—");
+      return dim("-");
     default:
       return dim(value);
   }
 }
 
-function percent(value: number | undefined): string {
-  if (value === undefined) return dim("—");
+export function percent(value: number | undefined): string {
+  if (value === undefined) return dim("-");
   return `${(value * 100).toFixed(value < 0.01 ? 2 : 1)}%`;
 }
 
-function ms(value: number | null | undefined): string {
-  if (value === null || value === undefined) return dim("—");
+export function ms(value: number | null | undefined): string {
+  if (value === null || value === undefined) return dim("-");
   return value >= 1_000 ? `${(value / 1_000).toFixed(2)}s` : `${Math.round(value)}ms`;
 }
 
@@ -90,8 +90,8 @@ export async function monitoringStatus(ctx: Context): Promise<void> {
             ? yellow("off for this project")
             : red("not configured on this instance"),
       ],
-      ["environment", connection.environment ?? "—"],
-      ["ingest URL", connection.ingestUrl ?? "—"],
+      ["environment", connection.environment ?? "-"],
+      ["ingest URL", connection.ingestUrl ?? "-"],
       ["status page", connection.statusPageEnabled === true ? "published" : "off"],
       ["docs banner", connection.docsBannerEnabled === true ? "on" : "off"],
       ...(connection.statusDomain === undefined
@@ -110,7 +110,7 @@ export async function monitoringEnable(ctx: Context): Promise<void> {
     api.setMonitoringEnabled(ctx.client, projectId, true),
   );
   emit(connection, () => {
-    success(`Monitoring enabled ${dim(`(environment ${connection.environment ?? "—"})`)}`);
+    success(`Monitoring enabled ${dim(`(environment ${connection.environment ?? "-"})`)}`);
     note("Rebuild your SDKs so they carry the ingest config: octri sdk build");
   });
 }
@@ -142,7 +142,7 @@ export async function monitoringConfig(ctx: Context): Promise<void> {
       [
         "MONITORING_TOKEN",
         config.token === undefined
-          ? dim("—")
+          ? dim("-")
           : reveal
             ? config.token
             : dim("hidden. Pass --reveal-token"),
@@ -274,7 +274,7 @@ export async function monitoringIssue(ctx: Context): Promise<void> {
         events.slice(0, 10),
         [
           { header: "when", value: (e) => relativeTime(e.timestamp), flex: 5 },
-          { header: "status", value: (e) => String(e.statusCode ?? "—"), flex: 8 },
+          { header: "status", value: (e) => String(e.statusCode ?? "-"), flex: 8 },
           { header: "release", value: (e) => dim(shortRelease(e.release)), flex: 6 },
           { header: "message", value: (e) => e.message ?? "", flex: 1, minWidth: 20 },
         ],
@@ -294,7 +294,7 @@ function latestFrames(detail: {
 }
 
 function shortRelease(release: string | null | undefined): string {
-  if (release == null || release === "") return "—";
+  if (release == null || release === "") return "-";
   return release.length > 12 ? release.slice(0, 12) : release;
 }
 
@@ -358,11 +358,11 @@ export async function monitoringLogs(ctx: Context): Promise<void> {
         { header: "lvl", value: (e) => level(e.level), flex: 9, minWidth: 5 },
         {
           header: "endpoint",
-          value: (e) => dim(`${e.method ?? ""} ${e.path ?? ""}`.trim() || "—"),
+          value: (e) => dim(`${e.method ?? ""} ${e.path ?? ""}`.trim() || "-"),
           flex: 3,
           minWidth: 14,
         },
-        { header: "code", value: (e) => String(e.statusCode ?? "—"), flex: 9 },
+        { header: "code", value: (e) => String(e.statusCode ?? "-"), flex: 9 },
         { header: "took", value: (e) => ms(e.latencyMs), flex: 8 },
         { header: "message", value: (e) => e.message ?? "", flex: 1, minWidth: 20 },
       ],
@@ -399,8 +399,8 @@ export async function monitoringTraces(ctx: Context): Promise<void> {
       items,
       [
         { header: "trace", value: (t) => dim(t.traceId.slice(0, 16)), flex: 4, minWidth: 16 },
-        { header: "root", value: (t) => bold(t.rootName ?? "—"), flex: 1, minWidth: 18 },
-        { header: "service", value: (t) => dim(t.rootService ?? "—"), flex: 4 },
+        { header: "root", value: (t) => bold(t.rootName ?? "-"), flex: 1, minWidth: 18 },
+        { header: "service", value: (t) => dim(t.rootService ?? "-"), flex: 4 },
         { header: "spans", value: (t) => String(t.spanCount), flex: 9 },
         { header: "took", value: (t) => ms(t.durationMs), flex: 8 },
         { header: "", value: (t) => (t.hasError ? red("error") : accent("ok")), flex: 8 },
@@ -758,7 +758,7 @@ async function listArtifacts(
       [
         {
           header: "file",
-          value: (r) => bold(r.filename ?? r.path ?? "—"),
+          value: (r) => bold(r.filename ?? r.path ?? "-"),
           flex: 1,
           minWidth: 24,
         },

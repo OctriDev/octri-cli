@@ -114,7 +114,7 @@ export async function authWhoami(ctx: Context): Promise<void> {
           `${identity.user.name ?? ""} ${dim(`<${identity.user.email}>`)}`.trim(),
         ],
         ["org", `${identity.org.name} ${dim(`(${identity.org.plan})`)}`],
-        ["role", identity.role ?? dim("—")],
+        ["role", identity.role ?? dim("-")],
         ["profile", ctx.settings.profile],
         ["api", ctx.settings.apiUrl],
         [

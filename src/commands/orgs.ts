@@ -52,11 +52,11 @@ export async function orgsList(ctx: Context): Promise<void> {
           flex: 9,
         },
         { header: "name", value: (o) => bold(o.name), flex: 2, minWidth: 14 },
-        { header: "role", value: (o) => dim(o.role ?? "—"), flex: 6 },
+        { header: "role", value: (o) => dim(o.role ?? "-"), flex: 6 },
         {
           header: "plan",
           // Only the active org's plan is in the session payload.
-          value: (o) => (o.plan === "" ? dim("—") : planLabel(o.plan)),
+          value: (o) => (o.plan === "" ? dim("-") : planLabel(o.plan)),
           flex: 6,
         },
         { header: "id", value: (o) => dim(o.id), flex: 7, minWidth: 24 },
@@ -83,14 +83,14 @@ export async function orgsShow(ctx: Context): Promise<void> {
     heading(org.name);
     keyValues([
       ["id", org.id],
-      ["slug", org.slug ?? "—"],
+      ["slug", org.slug ?? "-"],
       ["plan", planLabel(org.plan)],
       ["created", relativeTime(org.createdAt)],
       [
         "SDK languages",
         org.preferredSdkLanguages === undefined ||
         org.preferredSdkLanguages.length === 0
-          ? "—"
+          ? "-"
           : org.preferredSdkLanguages.join(", "),
       ],
     ]);
@@ -161,7 +161,7 @@ export async function orgsBilling(ctx: Context): Promise<void> {
 }
 
 function billingColour(status: string | undefined): string {
-  if (status === undefined) return dim("—");
+  if (status === undefined) return dim("-");
   if (status === "active" || status === "trialing") return green(status);
   if (status === "past_due" || status === "unpaid") return red(status);
   return yellow(status);
@@ -180,7 +180,7 @@ export async function orgsInvoices(ctx: Context): Promise<void> {
       [
         {
           header: "invoice",
-          value: (i) => bold(i.number ?? i.id ?? "—"),
+          value: (i) => bold(i.number ?? i.id ?? "-"),
           flex: 2,
           minWidth: 12,
         },
@@ -188,11 +188,11 @@ export async function orgsInvoices(ctx: Context): Promise<void> {
           header: "amount",
           value: (i) =>
             i.amount === undefined
-              ? dim("—")
+              ? dim("-")
               : `${(i.amount / 100).toFixed(2)} ${(i.currency ?? "").toUpperCase()}`,
           flex: 5,
         },
-        { header: "status", value: (i) => i.status ?? dim("—"), flex: 6 },
+        { header: "status", value: (i) => i.status ?? dim("-"), flex: 6 },
         { header: "date", value: (i) => relativeTime(i.createdAt), flex: 5 },
       ],
       { emptyMessage: "No invoices yet." },

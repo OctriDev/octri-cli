@@ -187,7 +187,7 @@ export function statusLabel(status: string): string {
 
 /** Human byte size. Artifacts are reported in bytes by the API. */
 export function bytes(value: number | undefined): string {
-  if (value === undefined) return dim("—");
+  if (value === undefined) return dim("-");
   const units = ["B", "KB", "MB", "GB"];
   let n = value;
   let u = 0;
@@ -214,7 +214,7 @@ export function parseTimestamp(value: string): number {
 
 /** Compact relative time, e.g. `4m ago`. Falls back to the raw string. */
 export function relativeTime(iso: string | undefined): string {
-  if (iso === undefined) return dim("—");
+  if (iso === undefined) return dim("-");
   const then = parseTimestamp(iso);
   if (Number.isNaN(then)) return iso;
   const secs = Math.max(0, Math.round((Date.now() - then) / 1000));

@@ -57,3 +57,13 @@ test("normalizeApiUrl always yields an /api/v1 root", () => {
     "https://api.octri.dev/api/v1",
   );
 });
+
+test("assertPlainPath refuses a path that would change route, and allows a query string", async () => {
+  const { assertPlainPath } = await import("./client.js");
+  for (const path of ["/projects/p/a#b", "/projects/p/../q", "/projects/p/./q", "/projects/%2e%2e/q", "/projects/.%2E/q"]) {
+    assert.throws(() => assertPlainPath(path), /would change route/, path);
+  }
+  for (const path of ["/projects/p/mcp/package/download?registry=pypi", "/projects/p/docs/v1.2.0", "/projects/p/a..b"]) {
+    assert.doesNotThrow(() => assertPlainPath(path), path);
+  }
+});

@@ -43,13 +43,13 @@ export async function githubStatus(ctx: Context): Promise<void> {
     }
     keyValues([
       ["repo", bold(`${status.owner}/${status.repo}`)],
-      ["branch", status.branch ?? "—"],
-      ["spec path", status.specPath ?? "—"],
+      ["branch", status.branch ?? "-"],
+      ["spec path", status.specPath ?? "-"],
       ["auto-sync", status.autoSync ? green("on") : yellow("off")],
       ["reverse sync", status.reverseSyncSpec === true ? green("on") : dim("off")],
       ["webhook", status.webhookId ?? dim("none")],
       ["last synced", relativeTime(status.lastSyncedAt)],
-      ["last sha", status.lastSyncedSha?.slice(0, 12) ?? dim("—")],
+      ["last sha", status.lastSyncedSha?.slice(0, 12) ?? dim("-")],
     ]);
   });
 }

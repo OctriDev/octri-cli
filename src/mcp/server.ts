@@ -8,9 +8,11 @@
  *
  * Safety posture: reads are unrestricted, mutations are grouped, and the
  * genuinely destructive things (publishing SDKs or the project's MCP package to
- * public registries, or a drafted docs IA to readers; deleting specs, components
- * or webhooks) are refused unless
- * the operator started the server with `--allow-publish` / `--allow-delete`.
+ * public registries, a drafted docs IA or a status page post to readers;
+ * deleting specs, components, webhooks or incidents; revoking MCP access) are
+ * refused unless the operator started the server with `--allow-publish` /
+ * `--allow-delete`. Hosted MCP installations are never created, re-keyed or
+ * opened wider from here: that would put a secret in the agent's context.
  * Credentials come from the stored profile; the agent never sees them.
  */
 
@@ -799,6 +801,122 @@ function tools(options: ServeOptions): Tool[] {
         ["enabled"],
       ),
     },
+
+    // ── The hosted MCP server as it runs ─────────────────────────────────────
+    // Creating an installation, replacing its credential, rotating its token or
+    // widening who may use it are left to the CLI and the dashboard: each would
+    // pass a secret through the agent, or let text the agent read open access.
+    {
+      name: "octri_get_mcp_domain",
+      description:
+        "The hosted MCP server's custom domain: hostname, DNS status, certificate, the CNAME and TXT records still to add, and the address agents connect to once it serves.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_verify_mcp_domain",
+      description: "Check the custom domain's DNS records now. Changes nothing else.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_list_mcp_installations",
+      description:
+        "Installations of the hosted MCP server: named connections with a stored credential (shown only as a hint), who may use each, and its limits (read-only, dry run, denied tools).",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_restrict_mcp_installation",
+      description:
+        "Tighten one installation's limits: make it read-only, put it in dry run, or deny more tools. Never loosens anything; applies at once.",
+      inputSchema: schema(
+        {
+          installation_id: { type: "string" },
+          read_only: { type: "boolean", description: "true makes it read-only." },
+          dry_run: { type: "boolean", description: "true returns requests unsent." },
+          deny_tools: { type: "array", items: { type: "string" }, description: "Tool names added to the denied list." },
+        },
+        ["installation_id"],
+      ),
+    },
+    {
+      name: "octri_list_mcp_connections",
+      description:
+        "People signed in to the hosted server through Octri sign-in. With `installation_id`, those signed in through that installation; with `mine: true`, the caller's own.",
+      inputSchema: schema({ installation_id: { type: "string" }, mine: { type: "boolean" } }),
+    },
+    {
+      name: "octri_list_mcp_audit",
+      description:
+        "The audit log of writes agents attempted through the hosted server, newest first, arguments already redacted. Pass `next_cursor` back as `cursor` for the next page.",
+      inputSchema: schema({
+        tool: { type: "string" },
+        outcome: { type: "string", enum: [...api.MCP_AUDIT_OUTCOMES] },
+        source: { type: "string", enum: [...api.MCP_AUDIT_SOURCES] },
+        who: { type: "string", description: "A session or identity, matched exactly." },
+        from: { type: "string", description: "ISO datetime." },
+        to: { type: "string", description: "ISO datetime." },
+        cursor: { type: "string" },
+        limit: { type: "number", description: "1 to 200. Defaults to 50." },
+      }),
+    },
+    {
+      name: "octri_get_mcp_changes",
+      description:
+        "Recent releases of the tools agents are served, newest first, each with what it added, removed, renamed or broke, and whether agents are told.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_get_mcp_outages",
+      description:
+        "Which MCP tools have an uptime check behind them, and which are down or degraded now.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_get_mcp_quality",
+      description:
+        "The tool quality score of what agents are served, out of 10: per-tool grades, findings with their `key` and suggested rewrites, server findings, and the trend across publishes.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_set_mcp_finding_ignored",
+      description:
+        "Dismiss a tool quality finding, or bring it back, by the `key` octri_get_mcp_quality reports. Only the score changes; agents see nothing new.",
+      inputSchema: schema({ key: { type: "string" }, ignored: { type: "boolean" } }, ["key", "ignored"]),
+    },
+
+    // ── Status page, SLOs, docs releases ─────────────────────────────────────
+    {
+      name: "octri_list_incidents",
+      description: "The public status page's incidents, newest first, each with its timeline of updates.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_list_announcements",
+      description: "The public status page's banners, with the window each shows in.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_list_slos",
+      description:
+        "Transactions with an SLO target, judged on the window: p95 and error rate against target, breaches, and budget burn (past 1 is spent).",
+      inputSchema: schema({ range: { type: "string", description: "e.g. 1h, 24h, 7d. Defaults to 24h." } }),
+    },
+    {
+      name: "octri_set_slo",
+      description: "Add or replace a transaction's SLO. Give `max_p95_ms`, `max_error_rate` (a fraction, 0.01 is 1%), or both.",
+      inputSchema: schema(
+        {
+          transaction: { type: "string", description: "As monitoring names it, e.g. GET /users/:id." },
+          max_p95_ms: { type: "number" },
+          max_error_rate: { type: "number" },
+        },
+        ["transaction"],
+      ),
+    },
+    {
+      name: "octri_list_docs_releases",
+      description: "The API Studio's docs release history, newest first, and the live release.",
+      inputSchema: schema({ page: { type: "number" }, limit: { type: "number" } }),
+    },
   ];
 
   if (options.allowPublish) {
@@ -827,6 +945,67 @@ function tools(options: ServeOptions): Tool[] {
         "Publish the drafted docs IA: the sidebar, home page and redirects go live for readers together.",
       inputSchema: schema({}),
     });
+    // Public the moment they are written: the status page has no draft.
+    list.push({
+      name: "octri_create_incident",
+      description: "Open an incident on the public status page, with its first update. Readers see it at once.",
+      inputSchema: schema(
+        {
+          title: { type: "string" },
+          body: { type: "string", description: "The first update readers see." },
+          status: { type: "string", enum: [...api.INCIDENT_STATUSES] },
+          impact: { type: "string", enum: [...api.INCIDENT_IMPACTS] },
+          affected_check_ids: { type: "array", items: { type: "string" } },
+        },
+        ["title", "body"],
+      ),
+    });
+    list.push({
+      name: "octri_post_incident_update",
+      description: "Add an update to an incident's public timeline. Its status becomes the incident's; `resolved` closes it.",
+      inputSchema: schema(
+        {
+          incident_id: { type: "string" },
+          body: { type: "string" },
+          status: { type: "string", enum: [...api.INCIDENT_STATUSES] },
+        },
+        ["incident_id", "body"],
+      ),
+    });
+    list.push({
+      name: "octri_update_incident",
+      description: "Change an incident's title, impact or affected checks. The timeline is unchanged.",
+      inputSchema: schema(
+        {
+          incident_id: { type: "string" },
+          title: { type: "string" },
+          impact: { type: "string", enum: [...api.INCIDENT_IMPACTS] },
+          affected_check_ids: { type: "array", items: { type: "string" } },
+        },
+        ["incident_id"],
+      ),
+    });
+    list.push({
+      name: "octri_save_announcement",
+      description:
+        "Post a status page banner, or change one with `announcement_id`. `starts_at` / `ends_at` are ISO datetimes; null clears one.",
+      inputSchema: schema(
+        {
+          announcement_id: { type: "string" },
+          title: { type: "string", description: "Required for a new banner." },
+          body: { type: "string" },
+          level: { type: "string", enum: [...api.ANNOUNCEMENT_LEVELS] },
+          starts_at: { type: ["string", "null"] },
+          ends_at: { type: ["string", "null"] },
+        },
+      ),
+    });
+    list.push({
+      name: "octri_set_mcp_domain",
+      description:
+        "Put the hosted MCP server on a custom hostname, replacing any there. Agents on the old host lose it. Returns the DNS records to add.",
+      inputSchema: schema({ hostname: { type: "string" } }, ["hostname"]),
+    });
   }
 
   if (options.allowDelete) {
@@ -846,6 +1025,41 @@ function tools(options: ServeOptions): Tool[] {
       description: "Permanently delete a webhook and its delivery history.",
       inputSchema: schema({ webhook_id: { type: "string" } }, ["webhook_id"]),
     });
+    list.push({
+      name: "octri_remove_mcp_domain",
+      description: "Remove the hosted MCP server's custom domain. Agents connected through it lose it at once.",
+      inputSchema: schema({}),
+    });
+    list.push({
+      name: "octri_revoke_mcp_installation",
+      description: "Revoke an installation: deletes its stored credential and cuts off every agent using it.",
+      inputSchema: schema({ installation_id: { type: "string" } }, ["installation_id"]),
+    });
+    list.push({
+      name: "octri_revoke_mcp_connection",
+      description:
+        "Sign someone out of the hosted server by connection id; with `installation_id`, out of that installation. `all: true` signs everyone out of Octri sign-in.",
+      inputSchema: schema({
+        grant_id: { type: "string" },
+        installation_id: { type: "string" },
+        all: { type: "boolean" },
+      }),
+    });
+    list.push({
+      name: "octri_delete_incident",
+      description: "Delete an incident and its history from the status page. Resolving it keeps the record.",
+      inputSchema: schema({ incident_id: { type: "string" } }, ["incident_id"]),
+    });
+    list.push({
+      name: "octri_delete_announcement",
+      description: "Take a status page banner down.",
+      inputSchema: schema({ announcement_id: { type: "string" } }, ["announcement_id"]),
+    });
+    list.push({
+      name: "octri_delete_slo",
+      description: "Remove a transaction's SLO target.",
+      inputSchema: schema({ transaction: { type: "string" } }, ["transaction"]),
+    });
   }
 
   return list;
@@ -857,9 +1071,44 @@ type Args = Record<string, unknown>;
 
 function projectOf(ctx: ToolContext, args: Args): string {
   const explicit = args.project_id;
+  // Interpolated into every request path: `P/nav/publish#` would turn any
+  // ungated POST into the gated one. Checked again here beside `assertSafeIds`
+  // so no caller of this helper can skip it.
   return ctx.client.requireProject(
-    typeof explicit === "string" ? explicit : undefined,
+    typeof explicit === "string" ? pathSegment(explicit, SAFE_ID, "project_id") : undefined,
   );
+}
+
+/**
+ * An installation as an agent may see it. With link access the address alone
+ * lets anyone call the API with the stored credential, so it is a secret like
+ * a token: withheld, as an agent could pass it on (a webhook URL is enough).
+ */
+export function installationForAgent(installation: api.McpInstallation): api.McpInstallation | (Omit<api.McpInstallation, "url"> & { url: null; urlWithheld: string }) {
+  // Shown only when link access is known to be off: an unreadable answer withholds it.
+  if ((installation.access as api.McpInstallationAccess | undefined)?.link === false) return installation;
+  return {
+    ...installation,
+    url: null,
+    urlWithheld: "Anyone with this installation's link can use it, so the link is not shown here. It is on the MCP page and in `octri mcp installations`.",
+  };
+}
+
+/**
+ * Refuses any `*_id` argument that is not a plain id, before a tool runs.
+ *
+ * Ids from an agent reach request paths, and an agent can be steered by text it
+ * read. An id carrying `/`, `?`, `#` or `..` re-targets the request: an
+ * ungated tool could then reach a route an operator flag guards, such as token
+ * rotation, whose answer goes back to the agent. Every id the API issues
+ * (ObjectIds, UUIDs, `inst_…`) fits SAFE_ID.
+ */
+export function assertSafeIds(args: Args): void {
+  for (const [key, value] of Object.entries(args)) {
+    if ((key === "id" || key.endsWith("_id")) && typeof value === "string" && value !== "") {
+      pathSegment(value, SAFE_ID, key);
+    }
+  }
 }
 
 function stringArg(args: Args, key: string, fallback?: string): string {
@@ -892,6 +1141,16 @@ function stringList(args: Args, key: string): string[] {
 function optionalBoolean(args: Args, key: string): Record<string, boolean> {
   const value = args[key];
   return typeof value === "boolean" ? { [key]: value } : {};
+}
+
+/** An optional argument that must be one of `allowed`; undefined when the agent left it out. */
+function enumArg<T extends string>(args: Args, key: string, allowed: readonly T[]): T | undefined {
+  const value = args[key];
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) {
+    throw new Error(`\`${key}\` must be one of ${allowed.join(", ")}.`);
+  }
+  return value as T;
 }
 
 /** An optional object argument, passed through for the API to validate. */
@@ -1610,6 +1869,229 @@ async function dispatch(
       return { ok: true };
     }
 
+    // ── The hosted MCP server as it runs ─────────────────────────────────────
+
+    case "octri_get_mcp_domain":
+      return api.getMcpDomain(client, projectOf(ctx, args));
+
+    case "octri_verify_mcp_domain":
+      return api.verifyMcpDomain(client, projectOf(ctx, args));
+
+    case "octri_list_mcp_installations":
+      return { installations: (await api.listMcpInstallations(client, projectOf(ctx, args))).map(installationForAgent) };
+
+    case "octri_restrict_mcp_installation": {
+      const projectId = projectOf(ctx, args);
+      const id = stringArg(args, "installation_id");
+      const current = (await api.listMcpInstallations(client, projectId)).find((i) => i.id === id);
+      if (current === undefined) throw new Error(`No installation ${id}.`);
+      // Each limit can only move toward safer: an argument of false is ignored.
+      const limits = {
+        readOnly: current.limits.readOnly || args.read_only === true,
+        dryRun: current.limits.dryRun || args.dry_run === true,
+        deniedTools: [...new Set([...current.limits.deniedTools, ...stringList(args, "deny_tools")])],
+      };
+      const unchanged =
+        limits.readOnly === current.limits.readOnly &&
+        limits.dryRun === current.limits.dryRun &&
+        limits.deniedTools.length === current.limits.deniedTools.length;
+      if (unchanged) return { installation: installationForAgent(current), changed: false };
+      const { installation } = await api.updateMcpInstallation(client, projectId, id, { limits });
+      return { installation: installationForAgent(installation), changed: true };
+    }
+
+    case "octri_list_mcp_connections": {
+      const projectId = projectOf(ctx, args);
+      if (args.mine === true) return { connections: await api.listOwnMcpConnections(client, projectId) };
+      const installationId = args.installation_id;
+      if (typeof installationId === "string" && installationId !== "") {
+        return { connections: await api.listMcpInstallationConnections(client, projectId, installationId) };
+      }
+      return { connections: await api.listMcpConnections(client, projectId) };
+    }
+
+    case "octri_list_mcp_audit": {
+      const outcome = enumArg(args, "outcome", api.MCP_AUDIT_OUTCOMES);
+      const source = enumArg(args, "source", api.MCP_AUDIT_SOURCES);
+      return api.getMcpAudit(client, projectOf(ctx, args), {
+        ...optionalString(args, "tool"),
+        ...optionalString(args, "who"),
+        ...optionalString(args, "from"),
+        ...optionalString(args, "to"),
+        ...optionalString(args, "cursor"),
+        ...(outcome === undefined ? {} : { outcome }),
+        ...(source === undefined ? {} : { source }),
+        limit: Math.min(Math.max(Math.trunc(numberArg(args, "limit", 50)), 1), 200),
+      });
+    }
+
+    case "octri_get_mcp_changes":
+      return api.getMcpChanges(client, projectOf(ctx, args));
+
+    case "octri_get_mcp_outages":
+      return api.getMcpOutages(client, projectOf(ctx, args));
+
+    case "octri_get_mcp_quality":
+      return api.getMcpQuality(client, projectOf(ctx, args));
+
+    case "octri_set_mcp_finding_ignored": {
+      if (typeof args.ignored !== "boolean") throw new Error("`ignored` must be true or false.");
+      const { report, ignored } = await api.setMcpQualityIgnored(client, projectOf(ctx, args), stringArg(args, "key"), args.ignored);
+      return { score: report.score, grade: report.grade, ignored };
+    }
+
+    case "octri_set_mcp_domain": {
+      if (!ctx.options.allowPublish) throw new Error("Publishing is disabled. Restart with --allow-publish.");
+      return api.setMcpDomain(client, projectOf(ctx, args), stringArg(args, "hostname"));
+    }
+
+    case "octri_remove_mcp_domain": {
+      if (!ctx.options.allowDelete) throw new Error("Deletion is disabled. Restart with --allow-delete.");
+      return api.removeMcpDomain(client, projectOf(ctx, args));
+    }
+
+    case "octri_revoke_mcp_installation": {
+      if (!ctx.options.allowDelete) throw new Error("Deletion is disabled. Restart with --allow-delete.");
+      await api.revokeMcpInstallation(client, projectOf(ctx, args), stringArg(args, "installation_id"));
+      return { ok: true };
+    }
+
+    case "octri_revoke_mcp_connection": {
+      if (!ctx.options.allowDelete) throw new Error("Deletion is disabled. Restart with --allow-delete.");
+      const projectId = projectOf(ctx, args);
+      if (args.all === true) return api.revokeAllMcpConnections(client, projectId);
+      const grantId = stringArg(args, "grant_id");
+      const installationId = args.installation_id;
+      if (typeof installationId === "string" && installationId !== "") {
+        await api.revokeMcpInstallationConnection(client, projectId, installationId, grantId);
+      } else {
+        await api.revokeMcpConnection(client, projectId, grantId);
+      }
+      return { ok: true };
+    }
+
+    // ── Status page, SLOs, docs releases ─────────────────────────────────────
+
+    case "octri_list_incidents":
+      return { incidents: await api.listIncidents(client, projectOf(ctx, args)) };
+
+    case "octri_list_announcements":
+      return { announcements: await api.listAnnouncements(client, projectOf(ctx, args)) };
+
+    case "octri_create_incident": {
+      if (!ctx.options.allowPublish) throw new Error("Publishing is disabled. Restart with --allow-publish.");
+      const status = enumArg(args, "status", api.INCIDENT_STATUSES);
+      const impact = enumArg(args, "impact", api.INCIDENT_IMPACTS);
+      const checks = stringList(args, "affected_check_ids");
+      return api.createIncident(client, projectOf(ctx, args), {
+        title: stringArg(args, "title"),
+        body: stringArg(args, "body"),
+        ...(status === undefined ? {} : { status }),
+        ...(impact === undefined ? {} : { impact }),
+        ...(checks.length === 0 ? {} : { affectedCheckIds: checks }),
+      });
+    }
+
+    case "octri_post_incident_update": {
+      if (!ctx.options.allowPublish) throw new Error("Publishing is disabled. Restart with --allow-publish.");
+      const status = enumArg(args, "status", api.INCIDENT_STATUSES);
+      return api.addIncidentUpdate(client, projectOf(ctx, args), stringArg(args, "incident_id"), {
+        body: stringArg(args, "body"),
+        ...(status === undefined ? {} : { status }),
+      });
+    }
+
+    case "octri_update_incident": {
+      if (!ctx.options.allowPublish) throw new Error("Publishing is disabled. Restart with --allow-publish.");
+      const impact = enumArg(args, "impact", api.INCIDENT_IMPACTS);
+      const change = {
+        ...optionalString(args, "title"),
+        ...(impact === undefined ? {} : { impact }),
+        ...(Array.isArray(args.affected_check_ids) ? { affectedCheckIds: stringList(args, "affected_check_ids") } : {}),
+      };
+      if (Object.keys(change).length === 0) throw new Error("Pass `title`, `impact` or `affected_check_ids`.");
+      return api.updateIncident(client, projectOf(ctx, args), stringArg(args, "incident_id"), change);
+    }
+
+    case "octri_save_announcement": {
+      if (!ctx.options.allowPublish) throw new Error("Publishing is disabled. Restart with --allow-publish.");
+      const level = enumArg(args, "level", api.ANNOUNCEMENT_LEVELS);
+      // A string sets the edge of the window; null clears it; absent leaves it.
+      const edge = (key: string): string | null | undefined => {
+        const value = args[key];
+        return value === null || typeof value === "string" ? value : undefined;
+      };
+      const startsAt = edge("starts_at");
+      const endsAt = edge("ends_at");
+      const fields = {
+        ...optionalString(args, "body"),
+        ...(level === undefined ? {} : { level }),
+        ...(startsAt === undefined ? {} : { startsAt }),
+        ...(endsAt === undefined ? {} : { endsAt }),
+      };
+      const projectId = projectOf(ctx, args);
+      const id = args.announcement_id;
+      if (typeof id === "string" && id !== "") {
+        const change = { ...optionalString(args, "title"), ...fields };
+        if (Object.keys(change).length === 0) throw new Error("Pass a field to change: title, body, level, starts_at or ends_at.");
+        return api.updateAnnouncement(client, projectId, id, change);
+      }
+      return api.createAnnouncement(client, projectId, { title: stringArg(args, "title"), ...fields });
+    }
+
+    case "octri_delete_incident": {
+      if (!ctx.options.allowDelete) throw new Error("Deletion is disabled. Restart with --allow-delete.");
+      return api.deleteIncident(client, projectOf(ctx, args), stringArg(args, "incident_id"));
+    }
+
+    case "octri_delete_announcement": {
+      if (!ctx.options.allowDelete) throw new Error("Deletion is disabled. Restart with --allow-delete.");
+      return api.deleteAnnouncement(client, projectOf(ctx, args), stringArg(args, "announcement_id"));
+    }
+
+    case "octri_list_slos": {
+      const range = stringArg(args, "range", "24h");
+      const { transactions } = await api.monitoringPerformance(client, projectOf(ctx, args), range, api.PERFORMANCE_MAX_TRANSACTIONS);
+      return {
+        range,
+        slos: transactions.filter((t) => t.slo !== undefined),
+        note: `A target appears only while its transaction has traffic in the window, among the ${api.PERFORMANCE_MAX_TRANSACTIONS} busiest.`,
+      };
+    }
+
+    case "octri_set_slo": {
+      const p95 = args.max_p95_ms;
+      const errorRate = args.max_error_rate;
+      if (typeof p95 !== "number" && typeof errorRate !== "number") {
+        throw new Error("Pass `max_p95_ms`, `max_error_rate`, or both.");
+      }
+      if (typeof errorRate === "number" && (errorRate < 0 || errorRate > 1)) {
+        throw new Error("`max_error_rate` is a fraction from 0 to 1: 0.01 is 1%.");
+      }
+      const slo = {
+        transaction: stringArg(args, "transaction"),
+        ...(typeof p95 === "number" ? { maxP95Ms: p95 } : {}),
+        ...(typeof errorRate === "number" ? { maxErrorRate: errorRate } : {}),
+      };
+      await api.setSlo(client, projectOf(ctx, args), slo);
+      return { ok: true, ...slo };
+    }
+
+    case "octri_delete_slo": {
+      if (!ctx.options.allowDelete) throw new Error("Deletion is disabled. Restart with --allow-delete.");
+      const transaction = stringArg(args, "transaction");
+      await api.deleteSlo(client, projectOf(ctx, args), transaction);
+      return { ok: true, transaction };
+    }
+
+    case "octri_list_docs_releases":
+      return api.listDocsReleases(
+        client,
+        projectOf(ctx, args),
+        Math.max(Math.trunc(numberArg(args, "page", 1)), 1),
+        Math.min(Math.max(Math.trunc(numberArg(args, "limit", 10)), 1), 50),
+      );
+
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
@@ -1829,6 +2311,7 @@ export function createServer(settings: Resolved, options: ServeOptions): Server 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const args = (request.params.arguments ?? {}) as Args;
     try {
+      assertSafeIds(args);
       const result = await dispatch(ctx, request.params.name, args);
       return {
         content: [

@@ -663,7 +663,8 @@ export function getDocPage(
   projectId: string,
   slug: string,
 ): Promise<Record<string, unknown>> {
-  return client.request(`/projects/${projectId}/docs/pages/${slug}`);
+  // One path segment (`:slug`): encoded so a `?` or `/` in it cannot shorten or re-route the path.
+  return client.request(`/projects/${projectId}/docs/pages/${encodeURIComponent(slug)}`);
 }
 
 export function listChangelog(
@@ -890,6 +891,15 @@ export interface MonitoringTransactionStat {
   p50: number;
   p95: number;
   avgMs: number;
+  /** The transaction's SLO evaluated against the window, when it has one. */
+  slo?: {
+    maxP95Ms: number | null;
+    maxErrorRate: number | null;
+    latencyBreach: boolean;
+    errorBreach: boolean;
+    /** Errors over allowed errors: past 1 the budget is spent. */
+    budgetBurn: number | null;
+  };
 }
 
 export interface MonitoringArtifactRow {
@@ -1019,16 +1029,20 @@ export function monitoringTrace(
   return client.request(monitoringPath(projectId, `/traces/${traceId}`));
 }
 
+/** The monitor returns the busiest transactions only: 50 unless asked, never more than this. */
+export const PERFORMANCE_MAX_TRANSACTIONS = 200;
+
 export function monitoringPerformance(
   client: OctriClient,
   projectId: string,
   range: string,
+  limit?: number,
 ): Promise<{
   transactions: MonitoringTransactionStat[];
   nPlusOne: { query: string; service: string; tracesAffected: number }[];
 }> {
   return client.request(monitoringPath(projectId, "/performance"), {
-    query: { range },
+    query: { range, limit },
   });
 }
 
@@ -2926,4 +2940,494 @@ export function setGithubDocsSync(
     method: "PUT",
     body: { enabled, folder },
   });
+}
+
+// ─── MCP custom domain ────────────────────────────────────────────────────────
+// Mirrors McpDomainResponse in @octri/shared (sdk/mcp-domain.ts). Applied at
+// once, not at Publish: DNS verification is the gate, as for the docs domain.
+
+export interface McpDomain {
+  cnameTarget: string;
+  domain: {
+    hostname: string;
+    status: "pending_verification" | "verified" | "failed";
+    addedAt: string;
+    verifiedAt: string | null;
+    lastCheckedAt: string | null;
+    lastError: string | null;
+    certificate: { status: "pending" | "active" | "failed" | "unmanaged"; detail: string | null };
+  } | null;
+  instructions: {
+    cnameRecord: { type: "CNAME"; name: string; value: string };
+    txtRecord: { type: "TXT"; name: string; value: string };
+  } | null;
+  /** The hosted MCP address on the custom host, once it serves. */
+  url: string | null;
+}
+
+export function getMcpDomain(client: OctriClient, projectId: string): Promise<McpDomain> {
+  return client.request(`/projects/${projectId}/mcp/domain`);
+}
+
+export function setMcpDomain(client: OctriClient, projectId: string, hostname: string): Promise<McpDomain> {
+  return client.request(`/projects/${projectId}/mcp/domain`, { method: "POST", body: { hostname } });
+}
+
+/** A failed check answers non-2xx, so it throws as an ApiError with the reason. */
+export function verifyMcpDomain(client: OctriClient, projectId: string): Promise<McpDomain> {
+  return client.request(`/projects/${projectId}/mcp/domain/verify`, { method: "POST", body: {}, timeoutMs: 60_000 });
+}
+
+export function removeMcpDomain(client: OctriClient, projectId: string): Promise<McpDomain> {
+  return client.request(`/projects/${projectId}/mcp/domain`, { method: "DELETE" });
+}
+
+// ─── MCP installations ────────────────────────────────────────────────────────
+// Mirrors @octri/shared (sdk/mcp-installations.ts). Not behind Publish: an
+// installation is a credential, like an API key, and works once made.
+
+export type McpInstallationCredential =
+  | { kind: "apiKey"; key: string; headerName?: string }
+  | { kind: "bearer"; token: string }
+  | { kind: "basic"; username: string; password: string };
+
+export interface McpInstallationAccess {
+  token: boolean;
+  team: boolean;
+  link: boolean;
+}
+
+export interface McpInstallationLimits {
+  readOnly: boolean;
+  deniedTools: string[];
+  dryRun: boolean;
+}
+
+export interface McpInstallation {
+  id: string;
+  name: string;
+  url: string;
+  scheme: McpInstallationCredential["kind"];
+  headerName: string | null;
+  credentialHint: string;
+  access: McpInstallationAccess;
+  limits: McpInstallationLimits;
+  tokenHint: string | null;
+  connections: number;
+  createdAt: string;
+  createdByEmail: string | null;
+  lastUsedAt: string | null;
+  keyReplacedAt: string | null;
+  tokenRotatedAt: string | null;
+}
+
+/** A create or a rotation: `token` is shown this once, null when nothing was issued. */
+export interface McpInstallationSecret {
+  installation: McpInstallation;
+  token: string | null;
+}
+
+/** Mirrors McpConnection in @octri/shared (sdk/mcp-auth.ts). */
+export interface McpConnection {
+  id: string;
+  clientName: string;
+  label: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  needsReauth: boolean;
+}
+
+export interface McpOwnConnection extends McpConnection {
+  installationId: string;
+  installationName: string;
+}
+
+const installationPath = (projectId: string, installationId?: string): string =>
+  `/projects/${projectId}/mcp/installations${installationId === undefined ? "" : `/${encodeURIComponent(installationId)}`}`;
+
+export async function listMcpInstallations(client: OctriClient, projectId: string): Promise<McpInstallation[]> {
+  const body = await client.request<{ installations: McpInstallation[] }>(installationPath(projectId));
+  return body.installations;
+}
+
+export function createMcpInstallation(
+  client: OctriClient,
+  projectId: string,
+  input: { name: string; credential: McpInstallationCredential; access: McpInstallationAccess; limits: McpInstallationLimits },
+): Promise<McpInstallationSecret> {
+  return client.request(installationPath(projectId), { method: "POST", body: input });
+}
+
+export function updateMcpInstallation(
+  client: OctriClient,
+  projectId: string,
+  installationId: string,
+  change: { name?: string; access?: McpInstallationAccess; limits?: McpInstallationLimits },
+): Promise<McpInstallationSecret> {
+  return client.request(installationPath(projectId, installationId), { method: "PATCH", body: change });
+}
+
+export function replaceMcpInstallationCredential(
+  client: OctriClient,
+  projectId: string,
+  installationId: string,
+  credential: McpInstallationCredential,
+): Promise<{ installation: McpInstallation }> {
+  return client.request(`${installationPath(projectId, installationId)}/credential`, { method: "PUT", body: { credential } });
+}
+
+export function rotateMcpInstallationToken(
+  client: OctriClient,
+  projectId: string,
+  installationId: string,
+): Promise<McpInstallationSecret> {
+  return client.request(`${installationPath(projectId, installationId)}/token`, { method: "POST", body: {} });
+}
+
+export function revokeMcpInstallation(client: OctriClient, projectId: string, installationId: string): Promise<unknown> {
+  return client.request(installationPath(projectId, installationId), { method: "DELETE" });
+}
+
+export async function listMcpInstallationConnections(
+  client: OctriClient,
+  projectId: string,
+  installationId: string,
+): Promise<McpConnection[]> {
+  const body = await client.request<{ connections: McpConnection[] }>(`${installationPath(projectId, installationId)}/connections`);
+  return body.connections;
+}
+
+export function revokeMcpInstallationConnection(
+  client: OctriClient,
+  projectId: string,
+  installationId: string,
+  grantId: string,
+): Promise<unknown> {
+  return client.request(`${installationPath(projectId, installationId)}/connections/${encodeURIComponent(grantId)}`, {
+    method: "DELETE",
+  });
+}
+
+// ─── MCP sign-in connections ──────────────────────────────────────────────────
+
+/** People signed in to the hosted server through Octri sign-in. */
+export async function listMcpConnections(client: OctriClient, projectId: string): Promise<McpConnection[]> {
+  const body = await client.request<{ connections: McpConnection[] }>(`/projects/${projectId}/mcp/connections`);
+  return body.connections;
+}
+
+export function revokeMcpConnection(client: OctriClient, projectId: string, grantId: string): Promise<unknown> {
+  return client.request(`/projects/${projectId}/mcp/connections/${encodeURIComponent(grantId)}`, { method: "DELETE" });
+}
+
+export function revokeAllMcpConnections(client: OctriClient, projectId: string): Promise<{ signedOut: number }> {
+  return client.request(`/projects/${projectId}/mcp/connections`, { method: "DELETE" });
+}
+
+/** What Octri holds for the person asking, across every installation. */
+export async function listOwnMcpConnections(client: OctriClient, projectId: string): Promise<McpOwnConnection[]> {
+  const body = await client.request<{ connections: McpOwnConnection[] }>(`/projects/${projectId}/mcp/my-connections`);
+  return body.connections;
+}
+
+export function removeOwnMcpConnection(client: OctriClient, projectId: string, grantId: string): Promise<unknown> {
+  return client.request(`/projects/${projectId}/mcp/my-connections/${encodeURIComponent(grantId)}`, { method: "DELETE" });
+}
+
+// ─── MCP audit log, change notices, outages ───────────────────────────────────
+// Mirrors McpAuditEntry (sdk/mcp-limits.ts), McpToolReleasesResponse
+// (sdk/mcp-changes.ts) and McpOutageOverview (sdk/mcp-policy.ts).
+
+export const MCP_AUDIT_OUTCOMES = ["ok", "error", "declined", "blocked", "limited"] as const;
+export const MCP_AUDIT_SOURCES = ["hosted", "installation", "self_hosted"] as const;
+
+export interface McpAuditFilters {
+  tool?: string | undefined;
+  outcome?: (typeof MCP_AUDIT_OUTCOMES)[number] | undefined;
+  source?: (typeof MCP_AUDIT_SOURCES)[number] | undefined;
+  who?: string | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  cursor?: string | undefined;
+  limit?: number | undefined;
+}
+
+export interface McpAuditEntry {
+  id: string;
+  at: string;
+  tool: string;
+  slug?: string;
+  chain?: string;
+  group?: string;
+  source: (typeof MCP_AUDIT_SOURCES)[number];
+  installation?: string;
+  identity?: string;
+  session?: string;
+  client?: string;
+  method: string;
+  path: string;
+  approval: string;
+  outcome: (typeof MCP_AUDIT_OUTCOMES)[number];
+  status?: number;
+  durationMs?: number;
+  arguments?: string;
+}
+
+export interface McpAuditPage {
+  entries: McpAuditEntry[];
+  nextCursor: string | null;
+  retentionDays: number;
+}
+
+export function getMcpAudit(client: OctriClient, projectId: string, filters: McpAuditFilters): Promise<McpAuditPage> {
+  return client.request(`/projects/${projectId}/mcp/audit`, { query: { ...filters } });
+}
+
+/** Every entry the filters match, up to the API's cap, as CSV or JSON text. */
+export function exportMcpAudit(
+  client: OctriClient,
+  projectId: string,
+  format: "csv" | "json",
+  filters: Omit<McpAuditFilters, "cursor" | "limit">,
+): Promise<{ bytes: Buffer; filename: string | undefined }> {
+  const query = new URLSearchParams({ format });
+  for (const [key, value] of Object.entries(filters)) {
+    if (typeof value === "string" && value !== "") query.set(key, value);
+  }
+  return downloadBytes(client, `/projects/${projectId}/mcp/audit/export?${query.toString()}`);
+}
+
+export interface McpToolChange {
+  slug: string;
+  kind?: "chain";
+  name: string;
+  status: "added" | "removed" | "renamed" | "changed" | "regrouped";
+  previousName?: string;
+  breaking: boolean;
+  params?: {
+    added?: { name: string; required: boolean; type?: string }[];
+    removed?: string[];
+    changed?: { name: string; change: string; breaking: boolean }[];
+  };
+  description?: true;
+  joined?: string[];
+  left?: string[];
+}
+
+export interface McpToolReleases {
+  /** Whether agents are told what changed (the published setting). */
+  enabled: boolean;
+  releases: { release: number; at: string; apiVersion?: string; changes: McpToolChange[] }[];
+}
+
+export function getMcpChanges(client: OctriClient, projectId: string): Promise<McpToolReleases> {
+  return client.request(`/projects/${projectId}/mcp/changes`);
+}
+
+export interface McpEndpointStatus {
+  state: "down" | "degraded";
+  since: string | null;
+  checkedAt: string;
+  nextCheckAt: string;
+  staleAt: string;
+  statusCode: number | null;
+  reason: "status" | "timeout" | "unreachable" | "latency";
+}
+
+export interface McpOutageOverview {
+  enabled: boolean;
+  connected: boolean;
+  available: boolean;
+  monitoredTools: number;
+  totalTools: number;
+  apiDown: McpEndpointStatus | null;
+  failing: { tool: string; slug: string; status: McpEndpointStatus }[];
+}
+
+export function getMcpOutages(client: OctriClient, projectId: string): Promise<McpOutageOverview> {
+  return client.request(`/projects/${projectId}/mcp/outages`);
+}
+
+/** Dismissing a finding changes only the score, never what an agent sees. */
+export function setMcpQualityIgnored(
+  client: OctriClient,
+  projectId: string,
+  key: string,
+  ignored: boolean,
+): Promise<{ report: McpQualityReport; ignored: string[] }> {
+  return client.request(`/projects/${projectId}/mcp/quality/ignore`, { method: "POST", body: { key, ignored } });
+}
+
+export type McpDeployTarget = "bundle" | "docker" | "worker";
+
+/** The MCP Bundle (.mcpb, `?group=` for one tool group), or a self-hosting Docker or Worker project. */
+export function downloadMcpDeployArtifact(
+  client: OctriClient,
+  projectId: string,
+  target: McpDeployTarget,
+  group?: string,
+): Promise<{ bytes: Buffer; filename: string | undefined }> {
+  const query = target === "bundle" && group !== undefined ? `?group=${encodeURIComponent(group)}` : "";
+  return downloadBytes(client, `/projects/${projectId}/mcp/package/${target}${query}`);
+}
+
+// ─── Status page: incidents and announcements ─────────────────────────────────
+// Mirrors MonitoringIncident and MonitoringAnnouncement in @octri/shared
+// (monitoring/types.ts). The content lives on the project and is public at once.
+
+export const INCIDENT_STATUSES = ["investigating", "identified", "monitoring", "resolved"] as const;
+export const INCIDENT_IMPACTS = ["minor", "major", "critical", "maintenance"] as const;
+export const ANNOUNCEMENT_LEVELS = ["info", "success", "warning", "critical"] as const;
+
+export type IncidentStatus = (typeof INCIDENT_STATUSES)[number];
+export type IncidentImpact = (typeof INCIDENT_IMPACTS)[number];
+export type AnnouncementLevel = (typeof ANNOUNCEMENT_LEVELS)[number];
+
+export interface StatusIncident {
+  id: string;
+  title: string;
+  status: IncidentStatus;
+  impact: IncidentImpact;
+  affectedCheckIds: string[];
+  startedAt: string;
+  resolvedAt: string | null;
+  updates: { id: string; status: IncidentStatus; body: string; createdAt: string; author?: string }[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StatusAnnouncement {
+  id: string;
+  title: string;
+  body?: string;
+  level: AnnouncementLevel;
+  startsAt: string | null;
+  endsAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const statusPagePath = (projectId: string, suffix: string): string => monitoringPath(projectId, `/status-page${suffix}`);
+
+export async function listIncidents(client: OctriClient, projectId: string): Promise<StatusIncident[]> {
+  const body = await client.request<{ items: StatusIncident[] }>(statusPagePath(projectId, "/incidents"));
+  return body.items;
+}
+
+export function createIncident(
+  client: OctriClient,
+  projectId: string,
+  input: { title: string; body: string; status?: IncidentStatus; impact?: IncidentImpact; affectedCheckIds?: string[] },
+): Promise<StatusIncident> {
+  return client.request(statusPagePath(projectId, "/incidents"), { method: "POST", body: input });
+}
+
+export function updateIncident(
+  client: OctriClient,
+  projectId: string,
+  incidentId: string,
+  change: { title?: string; impact?: IncidentImpact; affectedCheckIds?: string[] },
+): Promise<StatusIncident> {
+  return client.request(statusPagePath(projectId, `/incidents/${encodeURIComponent(incidentId)}`), { method: "PATCH", body: change });
+}
+
+/** A timeline entry; its status becomes the incident's, and `resolved` closes it. */
+export function addIncidentUpdate(
+  client: OctriClient,
+  projectId: string,
+  incidentId: string,
+  update: { body: string; status?: IncidentStatus },
+): Promise<StatusIncident> {
+  return client.request(statusPagePath(projectId, `/incidents/${encodeURIComponent(incidentId)}/updates`), {
+    method: "POST",
+    body: update,
+  });
+}
+
+export function deleteIncident(client: OctriClient, projectId: string, incidentId: string): Promise<{ deleted: boolean }> {
+  return client.request(statusPagePath(projectId, `/incidents/${encodeURIComponent(incidentId)}`), { method: "DELETE" });
+}
+
+export async function listAnnouncements(client: OctriClient, projectId: string): Promise<StatusAnnouncement[]> {
+  const body = await client.request<{ items: StatusAnnouncement[] }>(statusPagePath(projectId, "/announcements"));
+  return body.items;
+}
+
+export interface AnnouncementInput {
+  title?: string;
+  body?: string;
+  level?: AnnouncementLevel;
+  startsAt?: string | null;
+  endsAt?: string | null;
+}
+
+export function createAnnouncement(
+  client: OctriClient,
+  projectId: string,
+  input: AnnouncementInput & { title: string },
+): Promise<StatusAnnouncement> {
+  return client.request(statusPagePath(projectId, "/announcements"), { method: "POST", body: input });
+}
+
+export function updateAnnouncement(
+  client: OctriClient,
+  projectId: string,
+  announcementId: string,
+  change: AnnouncementInput,
+): Promise<StatusAnnouncement> {
+  return client.request(statusPagePath(projectId, `/announcements/${encodeURIComponent(announcementId)}`), {
+    method: "PATCH",
+    body: change,
+  });
+}
+
+export function deleteAnnouncement(client: OctriClient, projectId: string, announcementId: string): Promise<{ deleted: boolean }> {
+  return client.request(statusPagePath(projectId, `/announcements/${encodeURIComponent(announcementId)}`), { method: "DELETE" });
+}
+
+// ─── SLOs ─────────────────────────────────────────────────────────────────────
+// There is no list route: targets come back on `/performance`, evaluated
+// against the window, as each transaction's `slo`.
+
+export function setSlo(
+  client: OctriClient,
+  projectId: string,
+  slo: { transaction: string; maxP95Ms?: number; maxErrorRate?: number },
+): Promise<unknown> {
+  return client.request(monitoringPath(projectId, "/slos"), { method: "PUT", body: slo });
+}
+
+export function deleteSlo(client: OctriClient, projectId: string, transaction: string): Promise<unknown> {
+  return client.request(monitoringPath(projectId, "/slos"), { method: "DELETE", query: { transaction } });
+}
+
+// ─── Docs release history ─────────────────────────────────────────────────────
+// Read only here: the API Studio claims a version before it promotes any page,
+// so a release made outside its Publish would record pages that never shipped.
+
+export interface DocsRelease {
+  id: string;
+  version: string;
+  changelog: string;
+  items: { kind: string; title: string; detail: string }[];
+  publishedAt: string;
+  publishedByName: string;
+}
+
+export interface DocsReleasePage {
+  releases: DocsRelease[];
+  latest: DocsRelease | null;
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export function listDocsReleases(
+  client: OctriClient,
+  projectId: string,
+  page: number,
+  limit: number,
+): Promise<DocsReleasePage> {
+  return client.request(`/projects/${projectId}/docs/releases`, { query: { page, limit } });
 }
