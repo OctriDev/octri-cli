@@ -235,7 +235,7 @@ export async function mcpPackage(ctx: Context): Promise<void> {
     if (!pkg.npmLinked || !pkg.pypi.linked) {
       note("Link an npm or PyPI account under Publishing in SDK Studio, or run `octri mcp package download [--pypi]`.");
     }
-    if (!pkg.pypi.hosted) note("The PyPI package connects to the hosted server: turn it on on the MCP page first.");
+    if (!pkg.pypi.hosted) note("The PyPI package connects to the hosted server: turn it on in MCP Studio first.");
   });
 }
 
@@ -317,7 +317,7 @@ export async function mcpPlugin(ctx: Context): Promise<void> {
       console.log(`  /plugin marketplace add ${plugin.marketplaceUrl}`);
       console.log(`  /plugin install ${plugin.name}@${plugin.marketplaceName}`);
     } else if (plugin.planAllows) {
-      note(plugin.settings.enabled ? "Publish to serve the marketplace." : "Off: turn it on on the MCP page and publish.");
+      note(plugin.settings.enabled ? "Publish to serve the marketplace." : "Off: turn it on in MCP Studio and publish.");
     }
     const included = plugin.guides.filter((g) => g.included).length;
     console.log(`  ${dim("server")}   ${plugin.settings.server === "local" ? `local, npx ${plugin.localPackage}` : "hosted"}`);
@@ -329,7 +329,7 @@ export async function mcpPlugin(ctx: Context): Promise<void> {
         { header: "from", value: (c) => (c.fromGuide ? "guide" : dim("prompt")), flex: 1 },
         { header: "description", value: (c) => c.description, flex: 4 },
       ],
-      { emptyMessage: "No slash commands: publish prompts or guide workflows on the MCP page." },
+      { emptyMessage: "No slash commands: publish prompts or guide workflows in MCP Studio." },
     );
     if (plugin.github.repoUrl !== null) note(`GitHub: ${plugin.github.repoUrl}`);
   });
@@ -409,7 +409,7 @@ export async function mcpScore(ctx: Context): Promise<void> {
           line(`    ${dim(`${target}${suggestion.needsEdit ? ", read first" : ""}:`)} ${suggestion.after}`);
         }
       }
-      note("Accept fixes on the MCP page; Publish ships them to agents. octri mcp score ignore <key> dismisses one.");
+      note("Accept fixes in MCP Studio; Publish ships them to agents. octri mcp score ignore <key> dismisses one.");
     });
   } else {
     const shown = flagBool(ctx.args, "all") ? report.tools : report.tools.slice(0, 15);
@@ -438,7 +438,7 @@ export async function mcpScore(ctx: Context): Promise<void> {
             minWidth: 20,
           },
         ],
-        { emptyMessage: "No tools are served. Push a spec, or switch tools on from the MCP page." },
+        { emptyMessage: "No tools are served. Push a spec, or switch tools on from MCP Studio." },
       );
       if (shown.length < report.tools.length) note(`${report.tools.length - shown.length} more; --all lists every tool.`);
       for (const finding of report.findings) warn(finding.message);
@@ -512,7 +512,7 @@ export async function mcpWorkflows(ctx: Context): Promise<void> {
       { emptyMessage: "This project has no guides yet." },
     );
     for (const orphan of only === undefined ? body.orphans : []) warn(`${orphan.tool ?? orphan.prompt ?? orphan.slug} was made from a guide that no longer exists (${orphan.slug}).`);
-    note("Make and update workflows on the MCP page; Publish ships them to agents.");
+    note("Make and update workflows in MCP Studio; Publish ships them to agents.");
   });
 
   if (flagBool(ctx.args, "stale") && outOfDate.length > 0) {
@@ -591,7 +591,7 @@ export async function mcpTest(ctx: Context): Promise<void> {
   if (ctx.args.flags.wait === false || flagBool(ctx.args, "no-wait")) {
     emit({ projectId, run }, () => {
       success(`Queued test run ${run.id}: ${run.total} attempts on ${run.models.join(", ")}.`);
-      note("Follow it on the MCP page.");
+      note("Follow it in MCP Studio.");
     });
     return;
   }
@@ -600,7 +600,7 @@ export async function mcpTest(ctx: Context): Promise<void> {
   run = await withSpinner(`Running ${run.total} attempts`, async () => {
     let current = run;
     while (current.state === "queued" || current.state === "running") {
-      if (Date.now() - startedAt > MCP_TEST_WAIT_MS) throw new Error(`Test run ${current.id} did not finish in time. See it on the MCP page.`);
+      if (Date.now() - startedAt > MCP_TEST_WAIT_MS) throw new Error(`Test run ${current.id} did not finish in time. See it in MCP Studio.`);
       await new Promise((r) => setTimeout(r, MCP_TEST_POLL_MS));
       current = await api.getMcpTestRun(ctx.client, projectId, current.id);
     }
@@ -632,7 +632,7 @@ export async function mcpTest(ctx: Context): Promise<void> {
       const why = run.attempts.find((a) => a.taskId === task.taskId && a.model === task.model && a.outcome !== "pass");
       warn(`${task.taskId} fails on ${task.model}${why !== undefined ? `: ${why.outcome}${why.error !== undefined ? ` (${why.error})` : ""}` : ""}`);
     }
-    note("Transcripts are on the MCP page.");
+    note("Transcripts are in MCP Studio.");
   });
 
   const under = failUnder !== undefined

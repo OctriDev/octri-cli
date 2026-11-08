@@ -1090,7 +1090,7 @@ export function installationForAgent(installation: api.McpInstallation): api.Mcp
   return {
     ...installation,
     url: null,
-    urlWithheld: "Anyone with this installation's link can use it, so the link is not shown here. It is on the MCP page and in `octri mcp installations`.",
+    urlWithheld: "Anyone with this installation's link can use it, so the link is not shown here. It is in MCP Studio and in `octri mcp installations`.",
   };
 }
 
