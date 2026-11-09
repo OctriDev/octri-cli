@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `octri mcp serve` now has a tool for every CLI command. A test fails when a
+  new command has none.
+- `octri mcp serve --allow-credentials`: tools that return or change a
+  credential, grant access, or change this machine's CLI session. Passwords
+  and installation credentials are read from a named environment variable.
+
 Commands, and matching MCP tools, for dashboard features the CLI could not
 reach.
 

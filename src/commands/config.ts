@@ -24,14 +24,33 @@ const EDITABLE = new Set([
   "apiKey",
 ]);
 
-export function configList(ctx: Context): void {
-  const profile = readProfile(flagString(ctx.args, "profile"));
-  const redacted = {
+/** The profile change for one editable key. Throws for any other key. */
+export function profilePatch(key: string, value: string): Record<string, unknown> {
+  if (!EDITABLE.has(key)) {
+    throw new Error(
+      `\`${key}\` is not editable. Editable keys: ${[...EDITABLE].join(", ")}.`,
+    );
+  }
+  return key === "apiUrl"
+    ? { apiUrl: normalizeApiUrl(value) }
+    : key === "defaultLanguages"
+      ? { defaultLanguages: value.split(",").map((s) => s.trim()) }
+      : { [key]: value };
+}
+
+/** A stored profile with its secrets masked. */
+export function redactedProfile(name?: string): Record<string, unknown> {
+  const profile = readProfile(name);
+  return {
     ...profile,
     accessToken: profile.accessToken === undefined ? undefined : "<stored>",
     refreshToken: profile.refreshToken === undefined ? undefined : "<stored>",
     apiKey: profile.apiKey === undefined ? undefined : "<stored>",
   };
+}
+
+export function configList(ctx: Context): void {
+  const redacted = redactedProfile(flagString(ctx.args, "profile"));
 
   emit(
     { path: configPath(), profile: ctx.settings.profile, values: redacted },
@@ -59,18 +78,8 @@ export function configSet(args: ParsedArgs): void {
       `Usage: octri config set <key> <value>. Editable keys: ${[...EDITABLE].join(", ")}.`,
     );
   }
-  if (!EDITABLE.has(key)) {
-    throw new Error(
-      `\`${key}\` is not editable. Editable keys: ${[...EDITABLE].join(", ")}.`,
-    );
-  }
 
-  const patch: Record<string, unknown> =
-    key === "apiUrl"
-      ? { apiUrl: normalizeApiUrl(value) }
-      : key === "defaultLanguages"
-        ? { defaultLanguages: value.split(",").map((s) => s.trim()) }
-        : { [key]: value };
+  const patch = profilePatch(key, value);
 
   const updated = updateProfile(
     patch,

@@ -515,6 +515,24 @@ export interface BuildsPage {
   pageSize: number;
 }
 
+/** How a page of builds went: the count by status, and failures by language. */
+export function buildHealth(builds: readonly Build[]): {
+  byStatus: Record<string, number>;
+  failuresByLanguage: Record<string, number>;
+} {
+  const byStatus: Record<string, number> = {};
+  const failuresByLanguage: Record<string, number> = {};
+  for (const build of builds) {
+    byStatus[build.status] = (byStatus[build.status] ?? 0) + 1;
+    for (const artifact of build.artifacts) {
+      if (artifact.status === "failed") {
+        failuresByLanguage[artifact.languageId] = (failuresByLanguage[artifact.languageId] ?? 0) + 1;
+      }
+    }
+  }
+  return { byStatus, failuresByLanguage };
+}
+
 export function listBuilds(
   client: OctriClient,
   projectId: string,
@@ -2094,6 +2112,15 @@ export interface McpPublishedListing extends McpDraftBody {
 
 export function getMcpPublishedListing(client: OctriClient, projectId: string): Promise<McpPublishedListing> {
   return client.request(`/projects/${projectId}/mcp/tools`);
+}
+
+/** The publish body's own keys from a listing, which carries the tools too. */
+export function publishedMcpDraft(listing: McpPublishedListing): McpDraftBody {
+  const draft: McpDraftBody = { policies: listing.policies };
+  for (const key of ["overrides", "groups", "customTools", "prompts", "resources", "toolMode", "outageWarnings", "changeNotices", "practiceMode", "errorGuides"] as const) {
+    if (listing[key] !== undefined) Object.assign(draft, { [key]: listing[key] });
+  }
+  return draft;
 }
 
 export function startMcpTestRun(

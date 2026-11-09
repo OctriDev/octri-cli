@@ -137,10 +137,10 @@ export function authToken(ctx: Context): void {
   process.stdout.write(`${token}\n`);
 }
 
-/** `octri auth profiles`: what is configured on this machine. */
-export function authProfiles(): void {
+/** What is configured on this machine, with no secrets. */
+export function profileSummary() {
   const config = readConfig();
-  const rows = Object.entries(config.profiles).map(([name, profile]) => ({
+  const profiles = Object.entries(config.profiles).map(([name, profile]) => ({
     name,
     current: name === config.current,
     apiUrl: profile.apiUrl,
@@ -149,8 +149,15 @@ export function authProfiles(): void {
     authenticated:
       profile.accessToken !== undefined || profile.apiKey !== undefined,
   }));
+  return { current: config.current, profiles };
+}
 
-  emit({ current: config.current, profiles: rows }, () => {
+/** `octri auth profiles`: what is configured on this machine. */
+export function authProfiles(): void {
+  const summary = profileSummary();
+  const rows = summary.profiles;
+
+  emit(summary, () => {
     heading("Profiles");
     for (const row of rows) {
       const marker = row.current ? green("●") : dim("○");

@@ -43,7 +43,7 @@ type Handler = (ctx: Context) => void | Promise<void>;
  * Command table, keyed by `"<group> <verb>"`. A group's default verb is listed
  * under the bare group name so `octri projects` behaves like `octri projects list`.
  */
-const ROUTES: Record<string, Handler> = {
+export const ROUTES: Record<string, Handler> = {
   // auth
   auth: auth.authWhoami,
   "auth login": auth.authLogin,
@@ -185,7 +185,7 @@ interface SubGroup {
   actions: Record<string, Handler>;
 }
 
-const SUBROUTES: Record<string, SubGroup> = {
+export const SUBROUTES: Record<string, SubGroup> = {
   "sdk settings": {
     default: "get",
     actions: { get: sdk.sdkSettingsGet, set: sdk.sdkSettingsSet },
@@ -528,6 +528,7 @@ export async function run(argv: readonly string[]): Promise<void> {
       ...(project === undefined ? {} : { project }),
       allowPublish: flagBool(args, "allow-publish"),
       allowDelete: flagBool(args, "allow-delete"),
+      allowCredentials: flagBool(args, "allow-credentials"),
     });
     return;
   }

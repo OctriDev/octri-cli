@@ -1091,21 +1091,9 @@ export async function sdkStats(ctx: Context): Promise<void> {
     api.listBuilds(ctx.client, projectId, 1),
   );
 
-  const byStatus = new Map<string, number>();
-  for (const build of result.builds) {
-    byStatus.set(build.status, (byStatus.get(build.status) ?? 0) + 1);
-  }
-  const langFailures = new Map<string, number>();
-  for (const build of result.builds) {
-    for (const artifact of build.artifacts) {
-      if (artifact.status === "failed") {
-        langFailures.set(
-          artifact.languageId,
-          (langFailures.get(artifact.languageId) ?? 0) + 1,
-        );
-      }
-    }
-  }
+  const health = api.buildHealth(result.builds);
+  const byStatus = new Map(Object.entries(health.byStatus));
+  const langFailures = new Map(Object.entries(health.failuresByLanguage));
 
   const trend = result.builds
     .slice()
@@ -1115,8 +1103,7 @@ export async function sdkStats(ctx: Context): Promise<void> {
   emit(
     {
       total: result.total,
-      byStatus: Object.fromEntries(byStatus),
-      failuresByLanguage: Object.fromEntries(langFailures),
+      ...health,
     },
     () => {
       heading("Build health");

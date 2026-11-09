@@ -11,9 +11,12 @@
  * public registries, a drafted docs IA or a status page post to readers;
  * deleting specs, components, webhooks or incidents; revoking MCP access) are
  * refused unless the operator started the server with `--allow-publish` /
- * `--allow-delete`. Hosted MCP installations are never created, re-keyed or
- * opened wider from here: that would put a secret in the agent's context.
- * Credentials come from the stored profile; the agent never sees them.
+ * `--allow-delete`. Anything that hands an agent a secret, grants access or
+ * changes this machine's CLI session (API keys, session tokens, hosted MCP
+ * installations, invites, profiles) needs `--allow-credentials`. Without that
+ * flag credentials come from the stored profile and the agent never sees them.
+ * With it, secrets going in are still named by environment variable, as
+ * `--secret-env` does, so they stay out of the conversation.
  */
 
 import { createHash } from "node:crypto";
@@ -37,8 +40,19 @@ import {
 
 import * as api from "../api.js";
 import { extract, safeArtifactFilename } from "../archive.js";
-import { OctriClient } from "../client.js";
-import { cacheDir, resolve, type Resolved } from "../config.js";
+import { completeMfa, login, OctriClient } from "../client.js";
+import { profileSummary } from "../commands/auth.js";
+import { profilePatch, redactedProfile } from "../commands/config.js";
+import {
+  cacheDir,
+  configPath,
+  resolve,
+  updateProfile,
+  useProfile,
+  normalizeApiUrl,
+  type Resolved,
+} from "../config.js";
+import { uploadSourceFiles, uploadSourceMaps } from "../monitoring/upload.js";
 import { CLI_VERSION } from "../version.js";
 
 // ─── Options ──────────────────────────────────────────────────────────────────
@@ -49,6 +63,7 @@ export interface ServeOptions {
   project?: string;
   allowPublish: boolean;
   allowDelete: boolean;
+  allowCredentials?: boolean;
 }
 
 interface ToolContext {
@@ -917,9 +932,395 @@ function tools(options: ServeOptions): Tool[] {
       description: "The API Studio's docs release history, newest first, and the live release.",
       inputSchema: schema({ page: { type: "number" }, limit: { type: "number" } }),
     },
+
+    // ── Projects, specs and builds ───────────────────────────────────────────
+    {
+      name: "octri_get_project",
+      description: "One project's stored settings.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_create_project",
+      description: "Create a project in the organisation. Returns its id; this does not change the CLI's selected project.",
+      inputSchema: schema({ name: { type: "string" }, description: { type: "string" } }, ["name"]),
+    },
+    {
+      name: "octri_get_spec_status",
+      description: "One spec's processing state: parsing, docs generation and any failure.",
+      inputSchema: schema({ spec_id: { type: "string" } }, ["spec_id"]),
+    },
+    {
+      name: "octri_download_conversion_report",
+      description: "Save the current spec's conversion report to the local cache and return its path. Only for a spec imported from the converter.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_audit_sdk",
+      description: "Score the current spec for SDK generation: the score, each finding, and whether it can be applied automatically.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_apply_audit_finding",
+      description: "Apply one audit finding's fix to the spec. Returns the new score.",
+      inputSchema: schema(
+        {
+          key: { type: "string", description: "The finding's key, from octri_audit_sdk." },
+          input: { type: "string", description: "The value the fix needs, for findings that ask for one." },
+        },
+        ["key"],
+      ),
+    },
+    {
+      name: "octri_ignore_audit_finding",
+      description: "Ignore one audit finding, or restore it with `ignored: false`. Returns the new score.",
+      inputSchema: schema({ key: { type: "string" }, ignored: { type: "boolean", description: "Defaults to true." } }, ["key"]),
+    },
+    {
+      name: "octri_list_build_artifacts",
+      description: "One build's artifacts: language, version, size, publish state, package name and any share link.",
+      inputSchema: schema({ build_id: { type: "string" } }, ["build_id"]),
+    },
+    {
+      name: "octri_get_build_stats",
+      description: "Build health from the latest page of builds: the count by status and failures by language.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_get_job_summary",
+      description: "Docs generation jobs for the project: queued, processing, complete and failed counts.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_get_job",
+      description: "One generation job with its progress.",
+      inputSchema: schema({ job_id: { type: "string" } }, ["job_id"]),
+    },
+
+    // ── Organisation ─────────────────────────────────────────────────────────
+    {
+      name: "octri_list_orgs",
+      description: "Every organisation the signed-in user belongs to.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_get_org",
+      description: "One organisation. Omit `org_id` for the active one.",
+      inputSchema: schema({ org_id: { type: "string" } }),
+    },
+    {
+      name: "octri_get_org_usage",
+      description: "Usage and credits this period. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ org_id: { type: "string" } }),
+    },
+    {
+      name: "octri_get_billing",
+      description: "Plan and billing status. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ org_id: { type: "string" } }),
+    },
+    {
+      name: "octri_list_invoices",
+      description: "Past invoices. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ org_id: { type: "string" } }),
+    },
+    {
+      name: "octri_list_members",
+      description: "Organisation members and their roles. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ org_id: { type: "string" } }),
+    },
+    {
+      name: "octri_list_invites",
+      description: "Pending invitations. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ org_id: { type: "string" } }),
+    },
+    {
+      name: "octri_list_api_keys",
+      description: "API keys by name and prefix, with when each was last used. Never the key itself.",
+      inputSchema: schema({}),
+    },
+
+    // ── GitHub ───────────────────────────────────────────────────────────────
+    {
+      name: "octri_get_github_status",
+      description: "The project's linked repository, branch, spec path, auto-sync and docs sync state.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_get_github_app_status",
+      description: "Whether the Octri GitHub App is installed for this project.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_sync_github_spec",
+      description: "Pull the spec from the linked repository now.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_set_github_auto_sync",
+      description: "Turn pulling the spec on every push on or off.",
+      inputSchema: schema({ enabled: { type: "boolean" } }, ["enabled"]),
+    },
+
+    // ── Monitoring ───────────────────────────────────────────────────────────
+    {
+      name: "octri_get_monitoring_status",
+      description: "Whether monitoring is on for the project, with its environment, ingest URL, status page and docs banner state.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_set_monitoring_enabled",
+      description: "Turn monitoring on or off for the project. SDKs must be rebuilt to carry a new ingest config.",
+      inputSchema: schema({ enabled: { type: "boolean" } }, ["enabled"]),
+    },
+    {
+      name: "octri_get_monitoring_config",
+      description: "The ingest URL and environment. The ingest token is left out.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_send_monitoring_test_event",
+      description: "Send a test event through monitoring. It appears as an issue within a few seconds.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_comment_on_issue",
+      description: "Add a comment to a monitoring issue.",
+      inputSchema: schema({ issue_id: { type: "string" }, body: { type: "string" } }, ["issue_id", "body"]),
+    },
+    {
+      name: "octri_list_traces",
+      description: "Recent request traces, newest first.",
+      inputSchema: schema({ range: { type: "string", description: "Defaults to 24h." }, limit: { type: "number", description: "Defaults to 25." } }),
+    },
+    {
+      name: "octri_get_trace",
+      description: "One trace with its spans.",
+      inputSchema: schema({ trace_id: { type: "string" } }, ["trace_id"]),
+    },
+    {
+      name: "octri_list_monitoring_artifacts",
+      description: "Uploaded source maps (`kind: \"sourcemaps\"`) or source files (`kind: \"source-files\"`), optionally for one release.",
+      inputSchema: schema({ kind: { type: "string", enum: ["sourcemaps", "source-files"] }, release: { type: "string" } }, ["kind"]),
+    },
+    {
+      name: "octri_list_alerts",
+      description: "Monitoring alert rules.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_create_alert",
+      description: "Create an alert rule that posts to a webhook or Slack URL. `threshold` defaults to 10 and `window_minutes` to 15.",
+      inputSchema: schema(
+        {
+          name: { type: "string" },
+          url: { type: "string", description: "Where the alert is sent." },
+          channel: { type: "string", enum: ["webhook", "slack"], description: "Defaults to webhook." },
+          kind: { type: "string", enum: ["threshold", "new_issue", "regression"], description: "Defaults to threshold." },
+          threshold: { type: "number" },
+          window_minutes: { type: "number" },
+          query: { type: "string" },
+        },
+        ["name", "url"],
+      ),
+    },
+    {
+      name: "octri_evaluate_alerts",
+      description: "Evaluate every alert rule now and return which would fire.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_list_checks",
+      description: "Uptime checks and their latest results.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_run_check",
+      description: "Run one uptime check now.",
+      inputSchema: schema({ check_id: { type: "string" } }, ["check_id"]),
+    },
+    {
+      name: "octri_generate_checks",
+      description: "Create or update uptime checks from the spec's GET and HEAD operations.",
+      inputSchema: schema({ base_url: { type: "string" }, interval_minutes: { type: "number" } }),
+    },
+    {
+      name: "octri_get_incident",
+      description: "One status page incident with its full timeline.",
+      inputSchema: schema({ incident_id: { type: "string" } }, ["incident_id"]),
+    },
+
+    // ── Docs ─────────────────────────────────────────────────────────────────
+    {
+      name: "octri_generate_doc_pages",
+      description: "Queue docs generation for missing and stale pages, or every page with `all: true`. `clear_overrides` discards manual edits and needs --allow-delete.",
+      inputSchema: schema({ all: { type: "boolean" }, clear_overrides: { type: "boolean" } }),
+    },
+    {
+      name: "octri_regenerate_doc_page",
+      description: "Queue one page for regeneration.",
+      inputSchema: schema({ page_id: { type: "string", description: "The page's id, from octri_list_doc_pages." } }, ["page_id"]),
+    },
+    {
+      name: "octri_set_doc_page_title",
+      description: "Rename one docs page.",
+      inputSchema: schema({ page_id: { type: "string" }, title: { type: "string" } }, ["page_id", "title"]),
+    },
+    {
+      name: "octri_list_docs_changelog",
+      description: "The project's changelog entries, newest first.",
+      inputSchema: schema({ limit: { type: "number", description: "Defaults to 20." } }),
+    },
+    {
+      name: "octri_list_guides",
+      description: "The project's guides, drafted and published.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_get_guide",
+      description: "One guide with its content.",
+      inputSchema: schema({ guide_id: { type: "string" } }, ["guide_id"]),
+    },
+    {
+      name: "octri_get_docs_domain",
+      description: "The docs site's custom domain, its DNS records and verification state.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_verify_docs_domain",
+      description: "Check the docs custom domain's DNS records now.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_list_docs_versions",
+      description: "The docs site's API versions, which are published, and the default.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_label_docs_version",
+      description: "Set the label readers see for a docs version.",
+      inputSchema: schema({ spec_id: { type: "string" }, label: { type: "string" } }, ["spec_id", "label"]),
+    },
+    {
+      name: "octri_list_builtin_components",
+      description: "The docs components every project has without defining them.",
+      inputSchema: schema({}),
+    },
+
+    // ── MCP Studio ───────────────────────────────────────────────────────────
+    {
+      name: "octri_list_guide_workflows",
+      description: "Which guides have a workflow tool, and whether each is current. Pass `guide` (a slug or id) for one guide.",
+      inputSchema: schema({ guide: { type: "string" } }),
+    },
+    {
+      name: "octri_get_claude_plugin",
+      description: "The project's Claude Code plugin: its marketplace address, slash commands and included guides.",
+      inputSchema: schema({}),
+    },
+    {
+      name: "octri_download_claude_plugin",
+      description: "Save the Claude Code plugin as a zip in the local cache and return its path. `practice: true` takes the practice-mode variant.",
+      inputSchema: schema({ practice: { type: "boolean" } }),
+    },
+    {
+      name: "octri_download_mcp_package",
+      description: "Save the project's MCP server to the local cache and return its path: the npm or PyPI package by default, or with `target`, an MCP Bundle, Docker build context or Cloudflare Worker project. `group` narrows a bundle to one tool group.",
+      inputSchema: schema({
+        registry: { type: "string", enum: ["npm", "pypi"] },
+        target: { type: "string", enum: ["bundle", "docker", "worker"] },
+        group: { type: "string" },
+      }),
+    },
+    {
+      name: "octri_export_mcp_audit",
+      description: "Save the attempted-writes log to the local cache as CSV or JSON and return its path. Filters match octri_list_mcp_audit; `from` and `to` are ISO datetimes.",
+      inputSchema: schema({
+        format: { type: "string", enum: ["csv", "json"], description: "Defaults to csv." },
+        tool: { type: "string" },
+        outcome: { type: "string", enum: [...api.MCP_AUDIT_OUTCOMES] },
+        source: { type: "string", enum: [...api.MCP_AUDIT_SOURCES] },
+        who: { type: "string" },
+        from: { type: "string" },
+        to: { type: "string" },
+      }),
+    },
+    {
+      name: "octri_run_mcp_test",
+      description: "Queue an agent test of the MCP server, which spends credits. Tests the published tools unless `draft` is given. `tasks` replaces the saved sample tasks first. Returns the run; poll octri_get_mcp_test_run until its state is no longer queued or running.",
+      inputSchema: schema({
+        models: { type: "array", items: { type: "string" } },
+        repeat: { type: "number", description: "Attempts per task, from 1 to 5." },
+        task_ids: { type: "array", items: { type: "string" } },
+        tasks: { type: "array", items: { type: "object" } },
+        draft: { type: "object" },
+      }),
+    },
+    {
+      name: "octri_get_mcp_test_run",
+      description: "One agent test run: its state, verdicts by model and task, and any error.",
+      inputSchema: schema({ run_id: { type: "string" } }, ["run_id"]),
+    },
   ];
 
   if (options.allowPublish) {
+    list.push({
+      name: "octri_publish_doc_page",
+      description: "Publish one page's draft. Readers see it at once.",
+      inputSchema: schema({ page_id: { type: "string" } }, ["page_id"]),
+    });
+    list.push({
+      name: "octri_publish_guide",
+      description: "Publish one guide's draft. Readers see it at once.",
+      inputSchema: schema({ guide_id: { type: "string" } }, ["guide_id"]),
+    });
+    list.push({
+      name: "octri_publish_docs_version",
+      description: "Publish a spec as a version of the docs site.",
+      inputSchema: schema({ spec_id: { type: "string" } }, ["spec_id"]),
+    });
+    list.push({
+      name: "octri_unpublish_docs_version",
+      description: "Take a version off the docs site. Readers lose it at once.",
+      inputSchema: schema({ spec_id: { type: "string" } }, ["spec_id"]),
+    });
+    list.push({
+      name: "octri_set_default_docs_version",
+      description: "Make a published version the one readers get by default.",
+      inputSchema: schema({ spec_id: { type: "string" } }, ["spec_id"]),
+    });
+    list.push({
+      name: "octri_set_docs_domain",
+      description: "Put the docs site on a custom hostname. Returns the DNS records to add.",
+      inputSchema: schema({ hostname: { type: "string" } }, ["hostname"]),
+    });
+    list.push({
+      name: "octri_init_sdk_repo",
+      description: "Connect one language to its staging and production GitHub repositories and push the first commit.",
+      inputSchema: schema(
+        {
+          language: { type: "string" },
+          staging_owner: { type: "string" },
+          staging_repo: { type: "string" },
+          staging_branch: { type: "string" },
+          production_owner: { type: "string" },
+          production_repo: { type: "string" },
+          production_branch: { type: "string" },
+        },
+        ["language", "staging_owner", "staging_repo", "staging_branch", "production_owner", "production_repo", "production_branch"],
+      ),
+    });
+    list.push({
+      name: "octri_upload_monitoring_files",
+      description: "Upload source maps or source files from local paths for one release. Use `dry_run: true` to see what would be sent.",
+      inputSchema: schema(
+        {
+          kind: { type: "string", enum: ["sourcemaps", "sources"] },
+          paths: { type: "array", items: { type: "string" } },
+          release: { type: "string" },
+          dry_run: { type: "boolean" },
+        },
+        ["kind", "paths", "release"],
+      ),
+    });
     list.push({
       name: "octri_publish_build",
       description:
@@ -1060,6 +1461,167 @@ function tools(options: ServeOptions): Tool[] {
       description: "Remove a transaction's SLO target.",
       inputSchema: schema({ transaction: { type: "string" } }, ["transaction"]),
     });
+    list.push({
+      name: "octri_remove_docs_domain",
+      description: "Remove the docs site's custom domain. Readers on it lose the site at once.",
+      inputSchema: schema({}),
+    });
+    list.push({
+      name: "octri_delete_alert",
+      description: "Delete a monitoring alert rule.",
+      inputSchema: schema({ alert_id: { type: "string" } }, ["alert_id"]),
+    });
+    list.push({
+      name: "octri_remove_member",
+      description: "Remove someone from the organisation, ending their access. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ user_id: { type: "string" }, org_id: { type: "string" } }, ["user_id"]),
+    });
+    list.push({
+      name: "octri_revoke_invite",
+      description: "Withdraw a pending invitation. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ invite_id: { type: "string" }, org_id: { type: "string" } }, ["invite_id"]),
+    });
+    list.push({
+      name: "octri_revoke_api_key",
+      description: "Revoke an API key. Anything using it stops working at once.",
+      inputSchema: schema({ key_id: { type: "string" } }, ["key_id"]),
+    });
+    list.push({
+      name: "octri_disconnect_github",
+      description: "Unlink the project's GitHub repository.",
+      inputSchema: schema({}),
+    });
+    list.push({
+      name: "octri_forget_mcp_connection",
+      description: "End one of your own hosted MCP connections.",
+      inputSchema: schema({ grant_id: { type: "string" } }, ["grant_id"]),
+    });
+  }
+
+  if (options.allowCredentials === true) {
+    const secretEnv = { type: "string", description: "Name of the environment variable holding the secret, in this server's environment. Not the secret itself." };
+    const installationAccess = { type: "array", items: { type: "string", enum: ["token", "team", "link"] } };
+    const credentialFields = {
+      scheme: { type: "string", enum: ["apiKey", "bearer", "basic"] },
+      secret_env: secretEnv,
+      username: { type: "string", description: "Required for `basic`." },
+      header: { type: "string", description: "Header name for `apiKey`." },
+    };
+    list.push({
+      name: "octri_auth_login",
+      description: "Sign this CLI profile in. The password is read from `password_env`; `code` answers a two-factor challenge.",
+      inputSchema: schema({ email: { type: "string" }, password_env: secretEnv, code: { type: "string" } }, ["email", "password_env"]),
+    });
+    list.push({
+      name: "octri_auth_logout",
+      description: "Sign this CLI profile out, here and on the server. Later tool calls fail until it signs in again.",
+      inputSchema: schema({}),
+    });
+    list.push({
+      name: "octri_auth_token",
+      description: "Return the profile's bearer token. The token reaches this conversation.",
+      inputSchema: schema({}),
+    });
+    list.push({
+      name: "octri_auth_profiles",
+      description: "The CLI profiles on this machine and which one is current.",
+      inputSchema: schema({}),
+    });
+    list.push({
+      name: "octri_get_config",
+      description: "The current CLI profile with stored secrets masked, and the config file's path.",
+      inputSchema: schema({}),
+    });
+    list.push({
+      name: "octri_set_config",
+      description: "Set `apiUrl`, `defaultProject`, `defaultLanguages` (comma-separated) or `apiKey` on the current CLI profile. Later tool calls use it.",
+      inputSchema: schema({ key: { type: "string" }, value: { type: "string" } }, ["key", "value"]),
+    });
+    list.push({
+      name: "octri_use_profile",
+      description: "Make a CLI profile current, creating it if needed. Later tool calls use it, unless the server was started with --profile.",
+      inputSchema: schema({ profile: { type: "string" }, api_url: { type: "string" } }, ["profile"]),
+    });
+    list.push({
+      name: "octri_select_project",
+      description: "Make a project the CLI's selected project, on this machine.",
+      inputSchema: schema({ project_id: { type: "string" } }, ["project_id"]),
+    });
+    list.push({
+      name: "octri_switch_org",
+      description: "Act as another organisation. Clears the selected project, which belonged to the old one.",
+      inputSchema: schema({ org_id: { type: "string" } }, ["org_id"]),
+    });
+    list.push({
+      name: "octri_create_api_key",
+      description: "Create an API key. The key reaches this conversation, and this is the only time it is shown. `expires` is a date or ISO datetime.",
+      inputSchema: schema({ name: { type: "string" }, expires: { type: "string" } }, ["name"]),
+    });
+    list.push({
+      name: "octri_connect_github",
+      description: "Link a GitHub repository as the project's spec source. `branch` defaults to main and `path` to openapi.yaml.",
+      inputSchema: schema({ owner: { type: "string" }, repo: { type: "string" }, branch: { type: "string" }, path: { type: "string" } }, ["owner", "repo"]),
+    });
+    list.push({
+      name: "octri_reveal_monitoring_token",
+      description: "The ingest URL and environment with the ingest token. The token reaches this conversation.",
+      inputSchema: schema({}),
+    });
+    list.push({
+      name: "octri_set_member_role",
+      description: "Change a member's role. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ user_id: { type: "string" }, role: { type: "string", enum: ["admin", "member", "viewer"] }, org_id: { type: "string" } }, ["user_id", "role"]),
+    });
+    list.push({
+      name: "octri_create_invite",
+      description: "Invite someone to the organisation by email. `role` defaults to member. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ email: { type: "string" }, role: { type: "string", enum: ["admin", "member", "viewer"] }, org_id: { type: "string" } }, ["email"]),
+    });
+    list.push({
+      name: "octri_resend_invite",
+      description: "Send a pending invitation again. Omit `org_id` for the active organisation.",
+      inputSchema: schema({ invite_id: { type: "string" }, org_id: { type: "string" } }, ["invite_id"]),
+    });
+    list.push({
+      name: "octri_create_mcp_installation",
+      description: "Create a hosted MCP installation that stores a credential. Any token it issues, and the address of a link-access installation, reach this conversation. `access` defaults to token only.",
+      inputSchema: schema(
+        {
+          name: { type: "string" },
+          ...credentialFields,
+          access: installationAccess,
+          read_only: { type: "boolean" },
+          dry_run: { type: "boolean" },
+          deny_tools: { type: "array", items: { type: "string" } },
+        },
+        ["name", "scheme", "secret_env"],
+      ),
+    });
+    list.push({
+      name: "octri_update_mcp_installation",
+      description: "Change an installation's name, access or limits, including opening it wider. Fields left out keep their value. A token issued by turning token access on reaches this conversation.",
+      inputSchema: schema(
+        {
+          installation_id: { type: "string" },
+          name: { type: "string" },
+          access: installationAccess,
+          read_only: { type: "boolean" },
+          dry_run: { type: "boolean" },
+          deny_tools: { type: "array", items: { type: "string" } },
+        },
+        ["installation_id"],
+      ),
+    });
+    list.push({
+      name: "octri_replace_mcp_installation_credential",
+      description: "Replace the credential an installation stores.",
+      inputSchema: schema({ installation_id: { type: "string" }, ...credentialFields }, ["installation_id", "scheme", "secret_env"]),
+    });
+    list.push({
+      name: "octri_rotate_mcp_installation_token",
+      description: "Issue an installation a new token; the old one stops working. The new token reaches this conversation.",
+      inputSchema: schema({ installation_id: { type: "string" } }, ["installation_id"]),
+    });
   }
 
   return list;
@@ -1172,6 +1734,71 @@ function objectList(args: Args, key: string): Args[] {
   );
 }
 
+function requirePublish(ctx: ToolContext): void {
+  if (!ctx.options.allowPublish) throw new Error("Publishing is disabled. Restart with --allow-publish.");
+}
+
+function requireDelete(ctx: ToolContext): void {
+  if (!ctx.options.allowDelete) throw new Error("Deletion is disabled. Restart with --allow-delete.");
+}
+
+function requireCredentials(ctx: ToolContext): void {
+  if (ctx.options.allowCredentials !== true) throw new Error("Credential tools are disabled. Restart with --allow-credentials.");
+}
+
+/** The named org, or the one the session is acting as. */
+async function orgOf(ctx: ToolContext, args: Args): Promise<string> {
+  return typeof args.org_id === "string" && args.org_id !== "" ? args.org_id : (await api.me(ctx.client)).org.id;
+}
+
+/** Reads a secret from the variable an argument names, so the value never enters the conversation. */
+function secretFromEnv(args: Args, key: string): string {
+  const name = stringArg(args, key);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`\`${key}\` takes a variable's name, e.g. API_TOKEN.`);
+  const secret = process.env[name] ?? "";
+  if (secret === "") throw new Error(`$${name} is empty or not set in this server's environment.`);
+  return secret;
+}
+
+function credentialOf(args: Args): api.McpInstallationCredential {
+  const scheme = enumArg(args, "scheme", ["apiKey", "bearer", "basic"] as const);
+  if (scheme === undefined) throw new Error("`scheme` is required.");
+  if (scheme === "basic") return { kind: "basic", username: stringArg(args, "username"), password: secretFromEnv(args, "secret_env") };
+  if (scheme === "bearer") return { kind: "bearer", token: secretFromEnv(args, "secret_env") };
+  const { header } = args;
+  return { kind: "apiKey", key: secretFromEnv(args, "secret_env"), ...(typeof header === "string" && header !== "" ? { headerName: header } : {}) };
+}
+
+function accessOf(args: Args): api.McpInstallationAccess | undefined {
+  if (args.access === undefined) return undefined;
+  const kinds = stringList(args, "access");
+  return { token: kinds.includes("token"), team: kinds.includes("team"), link: kinds.includes("link") };
+}
+
+function limitsOf(args: Args, base: api.McpInstallationLimits): api.McpInstallationLimits {
+  return {
+    readOnly: typeof args.read_only === "boolean" ? args.read_only : base.readOnly,
+    dryRun: typeof args.dry_run === "boolean" ? args.dry_run : base.dryRun,
+    deniedTools: Array.isArray(args.deny_tools) ? stringList(args, "deny_tools") : base.deniedTools,
+  };
+}
+
+/** Re-reads the stored profile after a tool changed it; later calls use the new session. */
+function reloadSession(ctx: ToolContext): void {
+  ctx.settings = settingsFor(ctx.options);
+  ctx.client = new OctriClient(ctx.settings);
+}
+
+/** Writes a download into the local cache under the API's filename when that is a plain one. */
+function saveDownload(projectId: string, file: { bytes: Buffer; filename: string | undefined }, fallback: string): { path: string; bytes: number } {
+  const dir = join(cacheDir(), "downloads", pathSegment(projectId, SAFE_ID, "project_id"));
+  mkdirSync(dir, { recursive: true });
+  const name = file.filename !== undefined && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(file.filename) ? file.filename : fallback;
+  const path = join(dir, name);
+  writeFileSync(path, file.bytes);
+  return { path, bytes: file.bytes.length };
+}
+
 async function dispatch(
   ctx: ToolContext,
   name: string,
@@ -1190,6 +1817,7 @@ async function dispatch(
         capabilities: {
           publish: ctx.options.allowPublish,
           delete: ctx.options.allowDelete,
+          credentials: ctx.options.allowCredentials === true,
         },
       };
     }
@@ -2092,6 +2720,506 @@ async function dispatch(
         Math.min(Math.max(Math.trunc(numberArg(args, "limit", 10)), 1), 50),
       );
 
+    // ── Projects, specs and builds ───────────────────────────────────────────
+
+    case "octri_get_project":
+      return api.getProject(client, projectOf(ctx, args));
+
+    case "octri_create_project":
+      return api.createProject(client, { name: stringArg(args, "name"), ...optionalString(args, "description") });
+
+    case "octri_get_spec_status":
+      return api.specStatus(client, projectOf(ctx, args), stringArg(args, "spec_id"));
+
+    case "octri_download_conversion_report": {
+      const projectId = projectOf(ctx, args);
+      const { conversionArtifactId } = await api.getConverterSource(client, projectId);
+      if (conversionArtifactId === null) throw new Error("The current spec was not imported from the converter.");
+      return saveDownload(projectId, await api.downloadConversionReport(client, projectId, conversionArtifactId), "conversion-report.json");
+    }
+
+    case "octri_audit_sdk":
+      return api.auditSdk(client, projectOf(ctx, args));
+
+    case "octri_apply_audit_finding":
+      return api.applyAuditFinding(client, projectOf(ctx, args), stringArg(args, "key"), args.input);
+
+    case "octri_ignore_audit_finding":
+      return api.ignoreAuditFinding(client, projectOf(ctx, args), stringArg(args, "key"), args.ignored !== false);
+
+    case "octri_list_build_artifacts":
+      return { artifacts: await api.listArtifacts(client, projectOf(ctx, args), stringArg(args, "build_id")) };
+
+    case "octri_get_build_stats": {
+      const { total, builds } = await api.listBuilds(client, projectOf(ctx, args), 1);
+      return { total, ...api.buildHealth(builds) };
+    }
+
+    case "octri_get_job_summary":
+      return api.jobSummary(client, projectOf(ctx, args));
+
+    case "octri_get_job":
+      return api.getJob(client, projectOf(ctx, args), stringArg(args, "job_id"));
+
+    // ── Organisation ─────────────────────────────────────────────────────────
+
+    case "octri_list_orgs":
+      return { orgs: await api.listOrgs(client) };
+
+    case "octri_get_org":
+      return api.getOrg(client, await orgOf(ctx, args));
+
+    case "octri_get_org_usage":
+      return api.orgUsage(client, await orgOf(ctx, args));
+
+    case "octri_get_billing":
+      return api.billingStatus(client, await orgOf(ctx, args));
+
+    case "octri_list_invoices":
+      return { invoices: await api.listInvoices(client, await orgOf(ctx, args)) };
+
+    case "octri_list_members":
+      return { members: await api.listMembers(client, await orgOf(ctx, args)) };
+
+    case "octri_list_invites":
+      return { invites: await api.listInvites(client, await orgOf(ctx, args)) };
+
+    case "octri_list_api_keys":
+      return { keys: await api.listApiKeys(client) };
+
+    case "octri_remove_member": {
+      requireDelete(ctx);
+      const userId = stringArg(args, "user_id");
+      await api.removeMember(client, await orgOf(ctx, args), userId);
+      return { removed: userId };
+    }
+
+    case "octri_revoke_invite": {
+      requireDelete(ctx);
+      const inviteId = stringArg(args, "invite_id");
+      await api.revokeInvite(client, await orgOf(ctx, args), inviteId);
+      return { revoked: inviteId };
+    }
+
+    case "octri_revoke_api_key": {
+      requireDelete(ctx);
+      const keyId = stringArg(args, "key_id");
+      await api.revokeApiKey(client, keyId);
+      return { revoked: keyId };
+    }
+
+    // ── GitHub ───────────────────────────────────────────────────────────────
+
+    case "octri_get_github_status":
+      return api.githubStatus(client, projectOf(ctx, args));
+
+    case "octri_get_github_app_status":
+      return api.githubAppStatus(client, projectOf(ctx, args));
+
+    case "octri_sync_github_spec":
+      return api.githubSyncNow(client, projectOf(ctx, args));
+
+    case "octri_set_github_auto_sync":
+      if (typeof args.enabled !== "boolean") throw new Error("`enabled` is required.");
+      return api.githubSyncToggle(client, projectOf(ctx, args), args.enabled);
+
+    case "octri_disconnect_github":
+      requireDelete(ctx);
+      return api.githubDisconnect(client, projectOf(ctx, args));
+
+    // ── Monitoring ───────────────────────────────────────────────────────────
+
+    case "octri_get_monitoring_status":
+      return api.monitoringConnection(client, projectOf(ctx, args));
+
+    case "octri_set_monitoring_enabled":
+      if (typeof args.enabled !== "boolean") throw new Error("`enabled` is required.");
+      return api.setMonitoringEnabled(client, projectOf(ctx, args), args.enabled);
+
+    case "octri_get_monitoring_config": {
+      const { token: _token, ...config } = await api.monitoringSdkConfig(client, projectOf(ctx, args));
+      return config;
+    }
+
+    case "octri_send_monitoring_test_event":
+      return api.sendMonitoringTestEvent(client, projectOf(ctx, args));
+
+    case "octri_comment_on_issue":
+      return api.commentOnIssue(client, projectOf(ctx, args), stringArg(args, "issue_id"), stringArg(args, "body"));
+
+    case "octri_list_traces":
+      return api.monitoringTraces(client, projectOf(ctx, args), {
+        range: stringArg(args, "range", "24h"),
+        limit: numberArg(args, "limit", 25),
+      });
+
+    case "octri_get_trace":
+      return api.monitoringTrace(client, projectOf(ctx, args), stringArg(args, "trace_id"));
+
+    case "octri_list_monitoring_artifacts": {
+      const kind = enumArg(args, "kind", ["sourcemaps", "source-files"] as const);
+      if (kind === undefined) throw new Error("`kind` is required.");
+      const release = args.release;
+      return { artifacts: await api.monitoringArtifacts(client, projectOf(ctx, args), kind, typeof release === "string" ? release : undefined) };
+    }
+
+    case "octri_upload_monitoring_files": {
+      requirePublish(ctx);
+      const kind = enumArg(args, "kind", ["sourcemaps", "sources"] as const);
+      if (kind === undefined) throw new Error("`kind` is required.");
+      const paths = stringList(args, "paths");
+      if (paths.length === 0) throw new Error("`paths` must be a non-empty array.");
+      const config = await api.monitoringSdkConfig(client, projectOf(ctx, args));
+      if (config.token === undefined) throw new Error("This project has no ingest token. Turn monitoring on first.");
+      const upload = kind === "sourcemaps" ? uploadSourceMaps : uploadSourceFiles;
+      return upload({
+        url: config.baseUrl,
+        token: config.token,
+        environment: config.environment,
+        release: stringArg(args, "release"),
+        paths,
+        dryRun: args.dry_run === true,
+      });
+    }
+
+    case "octri_list_alerts":
+      return { alerts: await api.monitoringAlerts(client, projectOf(ctx, args)) };
+
+    case "octri_create_alert": {
+      const channel = enumArg(args, "channel", ["webhook", "slack"] as const) ?? "webhook";
+      return api.createMonitoringAlert(client, projectOf(ctx, args), {
+        name: stringArg(args, "name"),
+        kind: enumArg(args, "kind", ["threshold", "new_issue", "regression"] as const) ?? "threshold",
+        threshold: numberArg(args, "threshold", 10),
+        windowMinutes: numberArg(args, "window_minutes", 15),
+        channel: { type: channel, url: stringArg(args, "url") },
+        ...optionalString(args, "query"),
+      });
+    }
+
+    case "octri_delete_alert":
+      requireDelete(ctx);
+      return api.deleteMonitoringAlert(client, projectOf(ctx, args), stringArg(args, "alert_id"));
+
+    case "octri_evaluate_alerts":
+      return api.evaluateMonitoringAlerts(client, projectOf(ctx, args));
+
+    case "octri_list_checks":
+      return { checks: await api.monitoringChecks(client, projectOf(ctx, args)) };
+
+    case "octri_run_check":
+      return api.runMonitoringCheck(client, projectOf(ctx, args), stringArg(args, "check_id"));
+
+    case "octri_generate_checks":
+      return api.generateMonitoringChecks(client, projectOf(ctx, args), {
+        ...(typeof args.base_url === "string" ? { baseUrl: args.base_url } : {}),
+        ...(typeof args.interval_minutes === "number" ? { intervalMinutes: args.interval_minutes } : {}),
+      });
+
+    case "octri_get_incident": {
+      const id = stringArg(args, "incident_id");
+      const incident = (await api.listIncidents(client, projectOf(ctx, args))).find((i) => i.id === id);
+      if (incident === undefined) throw new Error(`No incident ${id}.`);
+      return incident;
+    }
+
+    // ── Docs ─────────────────────────────────────────────────────────────────
+
+    case "octri_generate_doc_pages": {
+      const clearOverrides = args.clear_overrides === true;
+      if (clearOverrides) requireDelete(ctx);
+      return api.generateDocPages(client, projectOf(ctx, args), args.all === true ? "all" : "missing", clearOverrides);
+    }
+
+    case "octri_regenerate_doc_page":
+      return api.regenerateDocPage(client, projectOf(ctx, args), stringArg(args, "page_id"));
+
+    case "octri_set_doc_page_title":
+      return api.setDocPageTitle(client, projectOf(ctx, args), stringArg(args, "page_id"), stringArg(args, "title"));
+
+    case "octri_publish_doc_page":
+      requirePublish(ctx);
+      return api.publishDocPageDraft(client, projectOf(ctx, args), stringArg(args, "page_id"));
+
+    case "octri_list_docs_changelog":
+      return api.listChangelog(client, projectOf(ctx, args), numberArg(args, "limit", 20));
+
+    case "octri_list_guides":
+      return { guides: await api.listGuides(client, projectOf(ctx, args)) };
+
+    case "octri_get_guide":
+      return api.getGuide(client, projectOf(ctx, args), stringArg(args, "guide_id"));
+
+    case "octri_publish_guide":
+      requirePublish(ctx);
+      return api.publishGuide(client, projectOf(ctx, args), stringArg(args, "guide_id"));
+
+    case "octri_get_docs_domain":
+      return api.getCustomDomain(client, projectOf(ctx, args));
+
+    case "octri_set_docs_domain":
+      requirePublish(ctx);
+      return api.setCustomDomain(client, projectOf(ctx, args), stringArg(args, "hostname"));
+
+    case "octri_verify_docs_domain":
+      return api.verifyCustomDomain(client, projectOf(ctx, args));
+
+    case "octri_remove_docs_domain":
+      requireDelete(ctx);
+      return api.removeCustomDomain(client, projectOf(ctx, args));
+
+    case "octri_list_docs_versions":
+      return { versions: await api.listVersions(client, projectOf(ctx, args)) };
+
+    case "octri_label_docs_version":
+      return api.labelVersion(client, projectOf(ctx, args), stringArg(args, "spec_id"), stringArg(args, "label"));
+
+    case "octri_publish_docs_version":
+      requirePublish(ctx);
+      return api.publishVersion(client, projectOf(ctx, args), stringArg(args, "spec_id"));
+
+    case "octri_unpublish_docs_version":
+      requirePublish(ctx);
+      return api.unpublishVersion(client, projectOf(ctx, args), stringArg(args, "spec_id"));
+
+    case "octri_set_default_docs_version":
+      requirePublish(ctx);
+      return api.setDefaultVersion(client, projectOf(ctx, args), stringArg(args, "spec_id"));
+
+    case "octri_list_builtin_components":
+      return { components: await api.listBuiltInComponents(client, projectOf(ctx, args)) };
+
+    case "octri_init_sdk_repo":
+      requirePublish(ctx);
+      return api.initializeRepo(client, projectOf(ctx, args), stringArg(args, "language"), {
+        staging: { owner: stringArg(args, "staging_owner"), repo: stringArg(args, "staging_repo"), branch: stringArg(args, "staging_branch") },
+        production: { owner: stringArg(args, "production_owner"), repo: stringArg(args, "production_repo"), branch: stringArg(args, "production_branch") },
+      });
+
+    // ── MCP Studio ───────────────────────────────────────────────────────────
+
+    case "octri_list_guide_workflows": {
+      const body = await api.getMcpGuideWorkflows(client, projectOf(ctx, args));
+      const only = args.guide;
+      if (typeof only !== "string" || only === "") return body;
+      const guides = body.guides.filter((g) => g.slug === only || g.id === only);
+      if (guides.length === 0) throw new Error(`No guide is called "${only}".`);
+      return { ...body, guides };
+    }
+
+    case "octri_get_claude_plugin":
+      return api.getMcpClaudePlugin(client, projectOf(ctx, args));
+
+    case "octri_download_claude_plugin": {
+      const projectId = projectOf(ctx, args);
+      return saveDownload(projectId, await api.downloadMcpClaudePlugin(client, projectId, args.practice === true ? "practice" : "main"), "claude-plugin.zip");
+    }
+
+    case "octri_download_mcp_package": {
+      const projectId = projectOf(ctx, args);
+      const target = enumArg(args, "target", ["bundle", "docker", "worker"] as const);
+      const group = args.group;
+      if (typeof group === "string" && group !== "" && target !== "bundle") throw new Error("`group` narrows a bundle: pass `target: \"bundle\"`.");
+      if (target !== undefined) {
+        return saveDownload(projectId, await api.downloadMcpDeployArtifact(client, projectId, target, typeof group === "string" && group !== "" ? group : undefined), `mcp-server-${target}`);
+      }
+      return saveDownload(projectId, await api.downloadMcpPackage(client, projectId, enumArg(args, "registry", ["npm", "pypi"] as const) ?? "npm"), "mcp-package.zip");
+    }
+
+    case "octri_export_mcp_audit": {
+      const projectId = projectOf(ctx, args);
+      const format = enumArg(args, "format", ["csv", "json"] as const) ?? "csv";
+      const outcome = enumArg(args, "outcome", api.MCP_AUDIT_OUTCOMES);
+      const source = enumArg(args, "source", api.MCP_AUDIT_SOURCES);
+      const file = await api.exportMcpAudit(client, projectId, format, {
+        ...optionalString(args, "tool"),
+        ...optionalString(args, "who"),
+        ...optionalString(args, "from"),
+        ...optionalString(args, "to"),
+        ...(outcome === undefined ? {} : { outcome }),
+        ...(source === undefined ? {} : { source }),
+      });
+      return saveDownload(projectId, file, `mcp-audit.${format}`);
+    }
+
+    case "octri_run_mcp_test": {
+      const projectId = projectOf(ctx, args);
+      const repeat = args.repeat;
+      if (repeat !== undefined && (typeof repeat !== "number" || !Number.isInteger(repeat) || repeat < 1 || repeat > 5)) {
+        throw new Error("`repeat` is a whole number from 1 to 5.");
+      }
+      if (Array.isArray(args.tasks)) await api.saveMcpTestTasks(client, projectId, args.tasks);
+      const draft = (objectArg(args, "draft") as api.McpDraftBody | undefined) ?? api.publishedMcpDraft(await api.getMcpPublishedListing(client, projectId));
+      const models = stringList(args, "models");
+      const taskIds = stringList(args, "task_ids");
+      return api.startMcpTestRun(client, projectId, {
+        draft,
+        ...(models.length > 0 ? { models } : {}),
+        ...(typeof repeat === "number" ? { repeat } : {}),
+        ...(taskIds.length > 0 ? { taskIds } : {}),
+      });
+    }
+
+    case "octri_get_mcp_test_run":
+      return api.getMcpTestRun(client, projectOf(ctx, args), stringArg(args, "run_id"));
+
+    case "octri_forget_mcp_connection": {
+      requireDelete(ctx);
+      const grantId = stringArg(args, "grant_id");
+      await api.removeOwnMcpConnection(client, projectOf(ctx, args), grantId);
+      return { id: grantId, removed: true };
+    }
+
+    // ── Credentials and this machine's session (--allow-credentials) ─────────
+
+    case "octri_auth_login": {
+      requireCredentials(ctx);
+      const { apiUrl, profile } = ctx.settings;
+      const first = await login(apiUrl, stringArg(args, "email"), secretFromEnv(args, "password_env"));
+      const session = "mfaRequired" in first ? await completeMfa(apiUrl, first.challengeToken, stringArg(args, "code")) : first;
+      updateProfile({ apiUrl, accessToken: session.accessToken, refreshToken: session.refreshToken, email: session.user.email, orgId: session.org.id }, profile);
+      reloadSession(ctx);
+      return { profile, apiUrl, user: session.user, org: session.org };
+    }
+
+    case "octri_auth_logout":
+      requireCredentials(ctx);
+      // Best effort on the server, as in `octri auth logout`: local tokens clear regardless.
+      await client.request("/auth/logout", { method: "POST", body: {} }).catch(() => undefined);
+      updateProfile({ accessToken: undefined, refreshToken: undefined, email: undefined, orgId: undefined }, ctx.settings.profile);
+      reloadSession(ctx);
+      return { ok: true };
+
+    case "octri_auth_token":
+      requireCredentials(ctx);
+      if (ctx.settings.accessToken === undefined) throw new Error("No stored token. Sign in first.");
+      return { token: ctx.settings.accessToken };
+
+    case "octri_auth_profiles":
+      requireCredentials(ctx);
+      return profileSummary();
+
+    case "octri_get_config":
+      requireCredentials(ctx);
+      return { path: configPath(), profile: ctx.settings.profile, values: redactedProfile(ctx.settings.profile) };
+
+    case "octri_set_config": {
+      requireCredentials(ctx);
+      const key = stringArg(args, "key");
+      const patch = profilePatch(key, stringArg(args, "value"));
+      updateProfile(patch, ctx.settings.profile);
+      reloadSession(ctx);
+      // The value itself may be an API key.
+      return { key, updated: true };
+    }
+
+    case "octri_use_profile": {
+      requireCredentials(ctx);
+      const name = stringArg(args, "profile");
+      const url = args.api_url;
+      const profile = useProfile(name, typeof url === "string" && url !== "" ? normalizeApiUrl(url) : undefined);
+      reloadSession(ctx);
+      return { profile: name, apiUrl: profile.apiUrl };
+    }
+
+    case "octri_select_project": {
+      requireCredentials(ctx);
+      const project = await api.getProject(client, projectOf(ctx, args));
+      updateProfile({ defaultProject: project.id }, ctx.settings.profile);
+      reloadSession(ctx);
+      return { project: project.id, name: project.name };
+    }
+
+    case "octri_switch_org": {
+      requireCredentials(ctx);
+      const orgId = stringArg(args, "org_id");
+      const tokens = await api.switchOrg(client, orgId);
+      updateProfile(
+        {
+          ...(tokens.accessToken === undefined ? {} : { accessToken: tokens.accessToken }),
+          ...(tokens.refreshToken === undefined ? {} : { refreshToken: tokens.refreshToken }),
+          defaultProject: undefined,
+        },
+        ctx.settings.profile,
+      );
+      reloadSession(ctx);
+      return { orgId, switched: true };
+    }
+
+    case "octri_create_api_key": {
+      requireCredentials(ctx);
+      const expires = args.expires;
+      const expiresAt = typeof expires === "string" && expires !== "" ? new Date(/T/.test(expires) ? expires : `${expires}T00:00:00.000Z`).toISOString() : undefined;
+      return api.createApiKey(client, stringArg(args, "name"), expiresAt);
+    }
+
+    case "octri_connect_github":
+      requireCredentials(ctx);
+      return api.githubConnect(client, projectOf(ctx, args), {
+        owner: stringArg(args, "owner"),
+        repo: stringArg(args, "repo"),
+        branch: stringArg(args, "branch", "main"),
+        specPath: stringArg(args, "path", "openapi.yaml"),
+      });
+
+    case "octri_reveal_monitoring_token":
+      requireCredentials(ctx);
+      return api.monitoringSdkConfig(client, projectOf(ctx, args));
+
+    case "octri_set_member_role": {
+      requireCredentials(ctx);
+      const userId = stringArg(args, "user_id");
+      const role = enumArg(args, "role", ["admin", "member", "viewer"] as const);
+      if (role === undefined) throw new Error("`role` is required.");
+      await api.updateMember(client, await orgOf(ctx, args), userId, { role });
+      return { userId, role };
+    }
+
+    case "octri_create_invite":
+      requireCredentials(ctx);
+      return api.createInvite(client, await orgOf(ctx, args), stringArg(args, "email"), enumArg(args, "role", ["admin", "member", "viewer"] as const) ?? "member");
+
+    case "octri_resend_invite": {
+      requireCredentials(ctx);
+      const inviteId = stringArg(args, "invite_id");
+      await api.resendInvite(client, await orgOf(ctx, args), inviteId);
+      return { resent: inviteId };
+    }
+
+    case "octri_create_mcp_installation":
+      requireCredentials(ctx);
+      return api.createMcpInstallation(client, projectOf(ctx, args), {
+        name: stringArg(args, "name"),
+        credential: credentialOf(args),
+        access: accessOf(args) ?? { token: true, team: false, link: false },
+        limits: limitsOf(args, { readOnly: false, dryRun: false, deniedTools: [] }),
+      });
+
+    case "octri_update_mcp_installation": {
+      requireCredentials(ctx);
+      const projectId = projectOf(ctx, args);
+      const id = stringArg(args, "installation_id");
+      const current = (await api.listMcpInstallations(client, projectId)).find((i) => i.id === id);
+      if (current === undefined) throw new Error(`No installation ${id}.`);
+      const access = accessOf(args);
+      const changesLimits = args.read_only !== undefined || args.dry_run !== undefined || args.deny_tools !== undefined;
+      const change = {
+        ...optionalString(args, "name"),
+        ...(access === undefined ? {} : { access }),
+        ...(changesLimits ? { limits: limitsOf(args, current.limits) } : {}),
+      };
+      if (Object.keys(change).length === 0) throw new Error("Pass `name`, `access`, `read_only`, `dry_run` or `deny_tools`.");
+      return api.updateMcpInstallation(client, projectId, id, change);
+    }
+
+    case "octri_replace_mcp_installation_credential":
+      requireCredentials(ctx);
+      return api.replaceMcpInstallationCredential(client, projectOf(ctx, args), stringArg(args, "installation_id"), credentialOf(args));
+
+    case "octri_rotate_mcp_installation_token":
+      requireCredentials(ctx);
+      return api.rotateMcpInstallationToken(client, projectOf(ctx, args), stringArg(args, "installation_id"));
+
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
@@ -2336,12 +3464,16 @@ export function createServer(settings: Resolved, options: ServeOptions): Server 
   return server;
 }
 
-export async function serve(options: ServeOptions): Promise<void> {
-  const settings = resolve({
+function settingsFor(options: ServeOptions): Resolved {
+  return resolve({
     ...(options.profile === undefined ? {} : { profile: options.profile }),
     ...(options.apiUrl === undefined ? {} : { apiUrl: options.apiUrl }),
     ...(options.project === undefined ? {} : { project: options.project }),
   });
+}
+
+export async function serve(options: ServeOptions): Promise<void> {
+  const settings = settingsFor(options);
   const server = createServer(settings, options);
 
   // stdio only: stdout is the protocol channel, so nothing else may write there.

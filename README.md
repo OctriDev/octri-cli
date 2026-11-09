@@ -200,7 +200,7 @@ Every value resolves flag first, then environment, then the stored profile.
 | `OCTRI_PROFILE` | Profile to use |
 | `OCTRI_API_URL` | API root (`local` is shorthand for `:3001`) |
 | `OCTRI_TOKEN` | Bearer token, bypassing the stored session |
-| `OCTRI_API_KEY` | API key for the public routes |
+| `OCTRI_API_KEY` | API key for the project routes |
 | `OCTRI_PROJECT_ID` | Default project |
 | `OCTRI_CONFIG_DIR` | Where config and the artifact cache live |
 | `OCTRI_DEBUG` | Print stack traces on failure |
@@ -241,9 +241,9 @@ is needed:
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=octri&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40octri%2Fcli%22%2C%22mcp%22%2C%22serve%22%5D%7D)
 
 The server uses the profile from `octri auth login`, so sign in first, or set
-`OCTRI_API_KEY` in its environment. An API key reaches the public routes only:
-the docs, webhook and MCP-management tools need the signed-in profile. Listed
-in the official MCP Registry as `dev.octri/cli`.
+`OCTRI_API_KEY` in its environment. An API key reaches most project tools; the
+organization, API key, MCP installation and download tools need the signed-in
+profile. Listed in the official MCP Registry as `dev.octri/cli`.
 
 ```jsonc
 // Claude Desktop / Cursor
@@ -262,17 +262,23 @@ Reads are open. The operations you cannot take back are refused unless you
 start the server with the flag for them:
 
 ```bash
-octri mcp serve --allow-publish   # publishing SDKs, your MCP package or the drafted docs nav;
-                                  # writing the public status page; setting the MCP domain
-octri mcp serve --allow-delete    # deleting specs, components, webhooks, incidents,
-                                  # announcements or SLOs; revoking MCP installations
-                                  # and sign-ins; removing the MCP domain
+octri mcp serve --allow-publish      # publishing SDKs, your MCP package, doc pages, guides,
+                                     # docs versions or the drafted nav; writing the public
+                                     # status page; custom domains; SDK repositories;
+                                     # monitoring uploads
+octri mcp serve --allow-delete       # deleting specs, components, webhooks, incidents,
+                                     # announcements, SLOs or alerts; revoking installations,
+                                     # sign-ins, invites or API keys; removing a member,
+                                     # a custom domain or the GitHub link
+octri mcp serve --allow-credentials  # returning or changing credentials, granting access,
+                                     # and changing this machine's CLI session
 ```
 
-Installations of your hosted MCP server are created, given a new credential
-or token, and opened to more people only from the CLI or the dashboard. Each
-of those would pass a secret through the assistant, or let text it read widen
-access. An assistant can still tighten an installation's limits.
+Without `--allow-credentials`, installations of your hosted MCP server are
+created, given a new credential or token, and opened to more people only from
+the CLI or the dashboard. With it, passwords and installation credentials are
+read from an environment variable the tool names, and any token a tool returns
+reaches the assistant. An assistant can always tighten an installation's limits.
 
 Tool failures come back as tool results rather than protocol errors, so an
 assistant can read the message and correct itself.

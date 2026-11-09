@@ -4,8 +4,18 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { createServer, type ServeOptions } from "./mcp/server.js";
 import { PROXY_VARIABLES } from "./proxy.js";
+import { ROUTES, SUBROUTES } from "./run.js";
+
+// Session tools write the profile; keep them off the real ~/.octri.
+const configDir = mkdtempSync(join(tmpdir(), "octri-mcp-tools-"));
+process.env.OCTRI_CONFIG_DIR = configDir;
+test.after(() => rmSync(configDir, { recursive: true, force: true }));
 
 // These tests stub the built-in fetch. A proxy variable in the shell running
 // them would send requests through undici instead and past the stub.
@@ -80,7 +90,339 @@ const GATED = [
   "octri_delete_incident",
   "octri_delete_announcement",
   "octri_delete_slo",
+  "octri_publish_doc_page",
+  "octri_publish_guide",
+  "octri_publish_docs_version",
+  "octri_unpublish_docs_version",
+  "octri_set_default_docs_version",
+  "octri_set_docs_domain",
+  "octri_init_sdk_repo",
+  "octri_upload_monitoring_files",
+  "octri_remove_docs_domain",
+  "octri_delete_alert",
+  "octri_remove_member",
+  "octri_revoke_invite",
+  "octri_revoke_api_key",
+  "octri_disconnect_github",
+  "octri_forget_mcp_connection",
 ];
+
+const CREDENTIAL_TOOLS = [
+  "octri_auth_login",
+  "octri_auth_logout",
+  "octri_auth_token",
+  "octri_auth_profiles",
+  "octri_get_config",
+  "octri_set_config",
+  "octri_use_profile",
+  "octri_select_project",
+  "octri_switch_org",
+  "octri_create_api_key",
+  "octri_connect_github",
+  "octri_reveal_monitoring_token",
+  "octri_set_member_role",
+  "octri_create_invite",
+  "octri_resend_invite",
+  "octri_create_mcp_installation",
+  "octri_update_mcp_installation",
+  "octri_replace_mcp_installation_credential",
+  "octri_rotate_mcp_installation_token",
+];
+
+/** Every CLI command and the tool that does it. A new command fails the test below until it has one. */
+const CLI_TOOLS: Record<string, string> = {
+  "auth login": "octri_auth_login",
+  "auth logout": "octri_auth_logout",
+  "auth whoami": "octri_whoami",
+  "auth token": "octri_auth_token",
+  "auth profiles": "octri_auth_profiles",
+  "config list": "octri_get_config",
+  "config set": "octri_set_config",
+  "config use": "octri_use_profile",
+  "config path": "octri_get_config",
+  "projects list": "octri_list_projects",
+  "projects show": "octri_get_project",
+  "projects create": "octri_create_project",
+  "projects use": "octri_select_project",
+  "projects current": "octri_whoami",
+  "specs list": "octri_list_specs",
+  "specs push": "octri_push_spec",
+  "specs import": "octri_import_spec_url",
+  "specs status": "octri_get_spec_status",
+  "specs delete": "octri_delete_spec",
+  "specs convert status": "octri_get_converter_status",
+  "specs convert import": "octri_import_conversion",
+  "specs convert report": "octri_download_conversion_report",
+  "sdk languages": "octri_list_languages",
+  "sdk operations": "octri_list_operations",
+  "sdk validate": "octri_validate_spec",
+  "sdk audit": "octri_audit_sdk",
+  "sdk audit report": "octri_audit_sdk",
+  "sdk audit apply": "octri_apply_audit_finding",
+  "sdk audit ignore": "octri_ignore_audit_finding",
+  "sdk audit source": "octri_get_spec_source",
+  "sdk preview": "octri_preview_sdk",
+  "sdk build": "octri_trigger_build",
+  "sdk builds": "octri_list_builds",
+  "sdk watch": "octri_wait_for_build",
+  "sdk artifacts": "octri_list_build_artifacts",
+  "sdk download": "octri_fetch_artifacts",
+  "sdk retry": "octri_retry_build",
+  "sdk publish": "octri_publish_build",
+  "sdk repos": "octri_list_sdk_repos",
+  "sdk repos list": "octri_list_sdk_repos",
+  "sdk repos init": "octri_init_sdk_repo",
+  "sdk stats": "octri_get_build_stats",
+  "sdk settings get": "octri_get_sdk_settings",
+  "sdk settings set": "octri_set_sdk_settings",
+  "sdk quickstart list": "octri_get_quickstart",
+  "sdk quickstart set": "octri_set_quickstart",
+  "sdk quickstart unset": "octri_set_quickstart",
+  "lab run": "octri_trigger_build",
+  "lab runs": "octri_list_builds",
+  "lab pull": "octri_fetch_artifacts",
+  "lab files": "octri_list_generated_files",
+  "lab cat": "octri_read_generated_file",
+  "lab diff": "octri_diff_builds",
+  "orgs list": "octri_list_orgs",
+  "orgs show": "octri_get_org",
+  "orgs usage": "octri_get_org_usage",
+  "orgs switch": "octri_switch_org",
+  "orgs billing": "octri_get_billing",
+  "orgs invoices": "octri_list_invoices",
+  "orgs members list": "octri_list_members",
+  "orgs members role": "octri_set_member_role",
+  "orgs members remove": "octri_remove_member",
+  "orgs invites list": "octri_list_invites",
+  "orgs invites create": "octri_create_invite",
+  "orgs invites resend": "octri_resend_invite",
+  "orgs invites revoke": "octri_revoke_invite",
+  "keys list": "octri_list_api_keys",
+  "keys create": "octri_create_api_key",
+  "keys revoke": "octri_revoke_api_key",
+  "github status": "octri_get_github_status",
+  "github connect": "octri_connect_github",
+  "github disconnect": "octri_disconnect_github",
+  "github sync": "octri_sync_github_spec",
+  "github auto-sync": "octri_set_github_auto_sync",
+  "github app": "octri_get_github_app_status",
+  "github docs status": "octri_list_github_docs_files",
+  "github docs pull": "octri_read_github_docs_files",
+  "github docs sync": "octri_set_github_docs_sync",
+  "jobs list": "octri_get_job_summary",
+  "jobs show": "octri_get_job",
+  "monitoring status": "octri_get_monitoring_status",
+  "monitoring enable": "octri_set_monitoring_enabled",
+  "monitoring disable": "octri_set_monitoring_enabled",
+  "monitoring config": "octri_get_monitoring_config",
+  "monitoring summary": "octri_monitoring_summary",
+  "monitoring issues": "octri_list_issues",
+  "monitoring issue": "octri_get_issue",
+  "monitoring resolve": "octri_set_issue_status",
+  "monitoring ignore": "octri_set_issue_status",
+  "monitoring reopen": "octri_set_issue_status",
+  "monitoring comment": "octri_comment_on_issue",
+  "monitoring logs": "octri_query_logs",
+  "monitoring traces": "octri_list_traces",
+  "monitoring performance": "octri_monitoring_performance",
+  "monitoring releases": "octri_monitoring_releases",
+  "monitoring test-event": "octri_send_monitoring_test_event",
+  "monitoring incidents list": "octri_list_incidents",
+  "monitoring incidents show": "octri_get_incident",
+  "monitoring incidents create": "octri_create_incident",
+  "monitoring incidents post": "octri_post_incident_update",
+  "monitoring incidents resolve": "octri_post_incident_update",
+  "monitoring incidents update": "octri_update_incident",
+  "monitoring incidents delete": "octri_delete_incident",
+  "monitoring announcements list": "octri_list_announcements",
+  "monitoring announcements create": "octri_save_announcement",
+  "monitoring announcements update": "octri_save_announcement",
+  "monitoring announcements delete": "octri_delete_announcement",
+  "monitoring slos list": "octri_list_slos",
+  "monitoring slos set": "octri_set_slo",
+  "monitoring slos delete": "octri_delete_slo",
+  "monitoring sourcemaps list": "octri_list_monitoring_artifacts",
+  "monitoring sourcemaps upload": "octri_upload_monitoring_files",
+  "monitoring sources list": "octri_list_monitoring_artifacts",
+  "monitoring sources upload": "octri_upload_monitoring_files",
+  "monitoring alerts list": "octri_list_alerts",
+  "monitoring alerts create": "octri_create_alert",
+  "monitoring alerts delete": "octri_delete_alert",
+  "monitoring alerts evaluate": "octri_evaluate_alerts",
+  "monitoring checks list": "octri_list_checks",
+  "monitoring checks run": "octri_run_check",
+  "monitoring checks generate": "octri_generate_checks",
+  "docs pages": "octri_list_doc_pages",
+  "docs pages list": "octri_list_doc_pages",
+  "docs pages generate": "octri_generate_doc_pages",
+  "docs pages regenerate": "octri_regenerate_doc_page",
+  "docs pages publish": "octri_publish_doc_page",
+  "docs pages title": "octri_set_doc_page_title",
+  "docs show": "octri_get_doc_page",
+  "docs changelog": "octri_list_docs_changelog",
+  "docs releases": "octri_list_docs_releases",
+  "docs nav show": "octri_get_docs_nav",
+  "docs nav set": "octri_set_docs_nav",
+  "docs nav publish": "octri_publish_docs_nav",
+  "docs theme show": "octri_get_docs_settings",
+  "docs theme set": "octri_set_docs_settings",
+  "docs seo show": "octri_get_docs_settings",
+  "docs seo set": "octri_set_docs_settings",
+  "docs socials show": "octri_get_docs_settings",
+  "docs socials set": "octri_set_docs_settings",
+  "docs feedback show": "octri_get_docs_settings",
+  "docs feedback on": "octri_set_docs_settings",
+  "docs feedback off": "octri_set_docs_settings",
+  "docs playground show": "octri_get_playground",
+  "docs playground set": "octri_set_playground",
+  "docs custom-code show": "octri_get_custom_code",
+  "docs custom-code set": "octri_set_custom_code",
+  "docs guides list": "octri_list_guides",
+  "docs guides show": "octri_get_guide",
+  "docs guides publish": "octri_publish_guide",
+  "docs domain show": "octri_get_docs_domain",
+  "docs domain set": "octri_set_docs_domain",
+  "docs domain verify": "octri_verify_docs_domain",
+  "docs domain remove": "octri_remove_docs_domain",
+  "docs versions list": "octri_list_docs_versions",
+  "docs versions publish": "octri_publish_docs_version",
+  "docs versions unpublish": "octri_unpublish_docs_version",
+  "docs versions label": "octri_label_docs_version",
+  "docs versions default": "octri_set_default_docs_version",
+  "docs redirects list": "octri_list_redirects",
+  "docs redirects add": "octri_set_redirects",
+  "docs redirects remove": "octri_set_redirects",
+  "docs home show": "octri_get_docs_home",
+  "docs home set": "octri_set_docs_home",
+  "docs home clear": "octri_set_docs_home",
+  "docs buttons list": "octri_get_docs_nav",
+  "docs buttons add": "octri_set_nav_buttons",
+  "docs buttons remove": "octri_set_nav_buttons",
+  "docs components list": "octri_list_components",
+  "docs components show": "octri_get_component",
+  "docs components push": "octri_save_component",
+  "docs components remove": "octri_delete_component",
+  "docs components built-in": "octri_list_builtin_components",
+  "docs endpoints list": "octri_list_draft_endpoints",
+  "docs endpoints add": "octri_add_draft_endpoint",
+  "docs endpoints remove": "octri_mark_endpoint_deletion",
+  "docs endpoints edit": "octri_update_draft_endpoint",
+  "docs endpoints discard": "octri_discard_draft_endpoint",
+  "docs endpoints publish": "octri_publish_draft_endpoints",
+  "mcp tools": "octri_list_mcp_tools",
+  "mcp usage": "octri_mcp_usage",
+  "mcp calls": "octri_list_mcp_calls",
+  "mcp workflows": "octri_list_guide_workflows",
+  "mcp plugin": "octri_get_claude_plugin",
+  "mcp test": "octri_run_mcp_test",
+  "mcp changes": "octri_get_mcp_changes",
+  "mcp outages": "octri_get_mcp_outages",
+  "mcp permissions list": "octri_get_mcp_permissions",
+  "mcp permissions set": "octri_set_mcp_permission",
+  "mcp package show": "octri_get_mcp_package",
+  "mcp package download": "octri_download_mcp_package",
+  "mcp package publish": "octri_publish_mcp_package",
+  "mcp score report": "octri_get_mcp_quality",
+  "mcp score ignore": "octri_set_mcp_finding_ignored",
+  "mcp score restore": "octri_set_mcp_finding_ignored",
+  "mcp domain show": "octri_get_mcp_domain",
+  "mcp domain set": "octri_set_mcp_domain",
+  "mcp domain verify": "octri_verify_mcp_domain",
+  "mcp domain remove": "octri_remove_mcp_domain",
+  "mcp installations list": "octri_list_mcp_installations",
+  "mcp installations create": "octri_create_mcp_installation",
+  "mcp installations update": "octri_update_mcp_installation",
+  "mcp installations credential": "octri_replace_mcp_installation_credential",
+  "mcp installations rotate": "octri_rotate_mcp_installation_token",
+  "mcp installations revoke": "octri_revoke_mcp_installation",
+  "mcp installations connections": "octri_list_mcp_connections",
+  "mcp connections list": "octri_list_mcp_connections",
+  "mcp connections revoke": "octri_revoke_mcp_connection",
+  "mcp connections mine": "octri_list_mcp_connections",
+  "mcp connections forget": "octri_forget_mcp_connection",
+  "mcp audit list": "octri_list_mcp_audit",
+  "mcp audit export": "octri_export_mcp_audit",
+  "webhooks list": "octri_list_webhooks",
+  "webhooks events": "octri_list_webhook_events",
+  "webhooks create": "octri_create_webhook",
+  "webhooks update": "octri_update_webhook",
+  "webhooks delete": "octri_delete_webhook",
+  "webhooks test": "octri_test_webhook",
+  "webhooks deliveries": "octri_list_webhook_deliveries",
+};
+
+const ALL_ON: ServeOptions = { allowPublish: true, allowDelete: true, allowCredentials: true };
+
+test("every CLI command has a tool", async () => {
+  await withServer(ALL_ON, {}, async (client) => {
+    const listed = new Set((await client.listTools()).tools.map((t) => t.name));
+    // A bare group ("projects") only runs one of its verbs.
+    const commands = [
+      ...Object.keys(ROUTES).filter((key) => key.includes(" ")),
+      ...Object.entries(SUBROUTES).flatMap(([group, sub]) => Object.keys(sub.actions).map((action) => `${group} ${action}`)),
+    ];
+    const missing = commands.filter((command) => !listed.has(CLI_TOOLS[command] ?? ""));
+    assert.deepEqual(missing, []);
+    assert.equal(new Set(listed).size, (await client.listTools()).tools.length, "tool names are unique");
+  });
+});
+
+test("credential tools need --allow-credentials, even called by name", async () => {
+  await withServer(OPEN, {}, async (client, calls) => {
+    const listed = new Set((await client.listTools()).tools.map((t) => t.name));
+    for (const name of CREDENTIAL_TOOLS) {
+      assert.equal(listed.has(name), false, name);
+      const result = await call(client, name, { email: "a@example.test", password_env: "HOME", name: "n", key: "apiUrl", value: "http://x", profile: "p", org_id: "o", user_id: "u", role: "admin", invite_id: "i", installation_id: "x", scheme: "bearer", secret_env: "HOME", owner: "o", repo: "r" });
+      assert.equal(result.isError, true, name);
+      assert.match(result.text, /Restart with --allow-credentials/, name);
+    }
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("an installation's secret comes from a named variable and never a literal", async () => {
+  process.env.OCTRI_TEST_SECRET = "s3cret";
+  await withServer(ALL_ON, { "POST /projects/p1/mcp/installations": { installation: { id: "inst_1" }, token: null } }, async (client, calls) => {
+    const literal = await call(client, "octri_create_mcp_installation", { name: "n", scheme: "bearer", secret_env: "sk-live-abc=" });
+    assert.equal(literal.isError, true);
+    assert.equal(calls.length, 0);
+
+    const ok = await call(client, "octri_create_mcp_installation", { name: "n", scheme: "bearer", secret_env: "OCTRI_TEST_SECRET" });
+    assert.equal(ok.isError, false, ok.text);
+    assert.deepEqual((calls[0]?.body as { credential: unknown }).credential, { kind: "bearer", token: "s3cret" });
+    assert.doesNotMatch(ok.text, /s3cret/);
+  });
+});
+
+test("the ingest token stays out of get_monitoring_config", async () => {
+  await withServer(CLOSED, { "GET /projects/p1/monitoring/sdk-config": { baseUrl: "https://m.test", environment: "prod", token: "ingest-secret" } }, async (client, calls) => {
+    const result = await call(client, "octri_get_monitoring_config");
+    assert.equal(calls.length, 1, calls[0]?.path);
+    assert.doesNotMatch(result.text, /ingest-secret/);
+  });
+});
+
+test("clearing doc overrides needs --allow-delete; generating does not", async () => {
+  await withServer(CLOSED, {}, async (client, calls) => {
+    const refused = await call(client, "octri_generate_doc_pages", { clear_overrides: true });
+    assert.match(refused.text, /--allow-delete/);
+    assert.equal(calls.length, 0);
+    await call(client, "octri_generate_doc_pages", {});
+    assert.equal(calls.length, 1);
+  });
+});
+
+test("set_config replaces the session and does not echo the value", async () => {
+  writeFileSync(join(configDir, "config.json"), JSON.stringify({ current: "default", profiles: { default: { apiUrl: "https://api.example.test/api/v1" } } }));
+  await withServer(ALL_ON, {}, async (client) => {
+    const result = await call(client, "octri_set_config", { key: "apiKey", value: "ifk_abc123" });
+    assert.equal(result.isError, false, result.text);
+    assert.doesNotMatch(result.text, /ifk_abc123/);
+    const config = await call(client, "octri_get_config");
+    assert.doesNotMatch(config.text, /ifk_abc123/);
+    assert.match(config.text, /<stored>/);
+  });
+});
 
 test("every listed tool has a handler", async () => {
   await withServer(OPEN, {}, async (client) => {
