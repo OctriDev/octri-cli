@@ -24,7 +24,7 @@ import { table } from "../ui/table.js";
 
 import type { Context } from "../context.js";
 
-const TYPES: readonly api.WebhookType[] = ["slack", "discord", "generic"];
+const TYPES: readonly api.WebhookType[] = ["slack", "discord", "teams", "generic"];
 
 /** `--events all` is every event the API lists; anything else is sent as given. */
 async function resolveEvents(
@@ -82,7 +82,7 @@ export async function webhooksEvents(ctx: Context): Promise<void> {
 }
 
 /**
- * `octri webhooks create <https-url> --events a,b [--type slack|discord|generic]
+ * `octri webhooks create <https-url> --events a,b [--type slack|discord|teams|generic]
  *   [--label "…"] [--disable]`. `--events all` subscribes to every event.
  */
 export async function webhooksCreate(ctx: Context): Promise<void> {
@@ -91,7 +91,7 @@ export async function webhooksCreate(ctx: Context): Promise<void> {
   const requested = flagList(ctx.args, "events");
   if (url === undefined || requested.length === 0) {
     throw new Error(
-      "Usage: octri webhooks create <https-url> --events spec.ingested,sdk.published [--type slack|discord|generic] [--label name]",
+      "Usage: octri webhooks create <https-url> --events spec.ingested,sdk.published [--type slack|discord|teams|generic] [--label name]",
     );
   }
   const type = (flagString(ctx.args, "type") ?? "generic") as api.WebhookType;

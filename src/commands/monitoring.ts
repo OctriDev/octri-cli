@@ -495,13 +495,15 @@ export async function monitoringAlerts(ctx: Context): Promise<void> {
 export async function monitoringAlertCreate(ctx: Context): Promise<void> {
   const projectId = ctx.projectId();
   const name = ctx.args.positionals[0] ?? flagString(ctx.args, "name");
-  const webhook = flagString(ctx.args, "webhook");
-  const slack = flagString(ctx.args, "slack");
-  const url = webhook ?? slack;
+  // One flag names the channel; its value is the URL, or the key for PagerDuty and Opsgenie.
+  const type = (["webhook", "slack", "discord", "teams", "pagerduty", "opsgenie"] as const).find(
+    (flag) => flagString(ctx.args, flag) !== undefined,
+  );
+  const target = type === undefined ? undefined : flagString(ctx.args, type);
 
-  if (name === undefined || url === undefined) {
+  if (name === undefined || type === undefined || target === undefined) {
     throw new Error(
-      "Usage: octri monitoring alerts create <name> --webhook <url> | --slack <url> [--kind threshold|new_issue|regression] [--threshold N] [--window MINUTES]",
+      "Usage: octri monitoring alerts create <name> --webhook <url> | --slack <url> | --discord <url> | --teams <url> | --pagerduty <integration-key> | --opsgenie <api-key> [--region us|eu] [--kind threshold|new_issue|regression] [--threshold N] [--window MINUTES]",
     );
   }
 
@@ -510,7 +512,12 @@ export async function monitoringAlertCreate(ctx: Context): Promise<void> {
     kind: flagString(ctx.args, "kind") ?? "threshold",
     threshold: flagNumber(ctx.args, "threshold") ?? 10,
     windowMinutes: flagNumber(ctx.args, "window") ?? 15,
-    channel: { type: slack === undefined ? "webhook" : "slack", url },
+    channel:
+      type === "pagerduty"
+        ? { type, routingKey: target }
+        : type === "opsgenie"
+          ? { type, apiKey: target, ...(flagString(ctx.args, "region") === "eu" ? { region: "eu" } : {}) }
+          : { type, url: target },
     ...pickFlag(ctx, "q", "query"),
   };
 

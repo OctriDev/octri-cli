@@ -883,7 +883,10 @@ export interface MonitoringAlertRule {
   threshold: number;
   windowMinutes: number;
   cooldownMinutes: number;
-  channel: { type: "webhook" | "slack"; url: string };
+  channel:
+    | { type: "webhook" | "slack" | "discord" | "teams"; url: string }
+    | { type: "pagerduty"; routingKey: string }
+    | { type: "opsgenie"; apiKey: string; region?: "us" | "eu" };
   lastTriggeredAt?: string | null;
   triggerCount: number;
 }
@@ -2750,7 +2753,7 @@ export function publishDraftEndpoints(
 
 // ─── Project webhooks ─────────────────────────────────────────────────────────
 
-export type WebhookType = "slack" | "discord" | "generic";
+export type WebhookType = "slack" | "discord" | "teams" | "generic";
 
 export interface Webhook {
   id: string;

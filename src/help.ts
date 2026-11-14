@@ -335,7 +335,7 @@ const GROUPS: Group[] = [
       { usage: "webhooks events", description: "Events a webhook can carry" },
       {
         usage: "webhooks create <url>",
-        description: "--events a,b|all (--type slack|discord|generic)",
+        description: "--events a,b|all (--type slack|discord|teams|generic)",
       },
       {
         usage: "webhooks update <id>",

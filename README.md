@@ -32,6 +32,10 @@ code if you have two-factor on. `projects use` with no argument opens a picker.
 second, then the doc pages, search index and changelog get written behind it.
 The spinner names the stage it is on.
 
+In CI, set `OCTRI_API_KEY` and `OCTRI_PROJECT_ID` instead of logging in. On
+GitHub Actions, [OctriDev/octri-action](https://github.com/OctriDev/octri-action)
+runs `specs push` (and optionally `sdk build`) for you.
+
 ## Build an SDK
 
 ```bash

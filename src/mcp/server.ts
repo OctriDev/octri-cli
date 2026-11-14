@@ -705,7 +705,7 @@ function tools(options: ServeOptions): Tool[] {
         {
           url: { type: "string" },
           events: { type: "array", items: { type: "string" } },
-          type: { type: "string", enum: ["slack", "discord", "generic"] },
+          type: { type: "string", enum: ["slack", "discord", "teams", "generic"] },
           label: { type: "string" },
         },
         ["url", "events", "label"],
@@ -1108,18 +1108,21 @@ function tools(options: ServeOptions): Tool[] {
     },
     {
       name: "octri_create_alert",
-      description: "Create an alert rule that posts to a webhook or Slack URL. `threshold` defaults to 10 and `window_minutes` to 15.",
+      description: "Create an alert rule that posts to a webhook, Slack, Discord or Teams URL, or opens a PagerDuty incident or Opsgenie alert. `threshold` defaults to 10 and `window_minutes` to 15.",
       inputSchema: schema(
         {
           name: { type: "string" },
-          url: { type: "string", description: "Where the alert is sent." },
-          channel: { type: "string", enum: ["webhook", "slack"], description: "Defaults to webhook." },
+          url: { type: "string", description: "Where the alert is sent. Required for every channel except pagerduty and opsgenie." },
+          routing_key: { type: "string", description: "The PagerDuty Events API v2 integration key. Required for pagerduty." },
+          api_key: { type: "string", description: "The Opsgenie API integration key. Required for opsgenie." },
+          region: { type: "string", enum: ["us", "eu"], description: "The Opsgenie region. Defaults to us." },
+          channel: { type: "string", enum: ["webhook", "slack", "discord", "teams", "pagerduty", "opsgenie"], description: "Defaults to webhook." },
           kind: { type: "string", enum: ["threshold", "new_issue", "regression"], description: "Defaults to threshold." },
           threshold: { type: "number" },
           window_minutes: { type: "number" },
           query: { type: "string" },
         },
-        ["name", "url"],
+        ["name"],
       ),
     },
     {
@@ -2325,8 +2328,8 @@ async function dispatch(
 
     case "octri_create_webhook": {
       const type = stringArg(args, "type", "generic");
-      if (type !== "slack" && type !== "discord" && type !== "generic") {
-        throw new Error("`type` must be slack, discord or generic.");
+      if (type !== "slack" && type !== "discord" && type !== "teams" && type !== "generic") {
+        throw new Error("`type` must be slack, discord, teams or generic.");
       }
       return api.createWebhook(client, projectOf(ctx, args), {
         type,
@@ -2886,13 +2889,18 @@ async function dispatch(
       return { alerts: await api.monitoringAlerts(client, projectOf(ctx, args)) };
 
     case "octri_create_alert": {
-      const channel = enumArg(args, "channel", ["webhook", "slack"] as const) ?? "webhook";
+      const channel = enumArg(args, "channel", ["webhook", "slack", "discord", "teams", "pagerduty", "opsgenie"] as const) ?? "webhook";
       return api.createMonitoringAlert(client, projectOf(ctx, args), {
         name: stringArg(args, "name"),
         kind: enumArg(args, "kind", ["threshold", "new_issue", "regression"] as const) ?? "threshold",
         threshold: numberArg(args, "threshold", 10),
         windowMinutes: numberArg(args, "window_minutes", 15),
-        channel: { type: channel, url: stringArg(args, "url") },
+        channel:
+          channel === "pagerduty"
+            ? { type: channel, routingKey: stringArg(args, "routing_key") }
+            : channel === "opsgenie"
+              ? { type: channel, apiKey: stringArg(args, "api_key"), region: enumArg(args, "region", ["us", "eu"] as const) ?? "us" }
+              : { type: channel, url: stringArg(args, "url") },
         ...optionalString(args, "query"),
       });
     }
