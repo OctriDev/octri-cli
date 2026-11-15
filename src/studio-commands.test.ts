@@ -274,16 +274,16 @@ test("mcp test runs the published draft, waits for the run, and fails CI when a 
     {
       "GET /projects/p1/mcp/tools": LISTING,
       "POST /projects/p1/mcp/test-runs": testRun("queued", {}),
-      "GET /projects/p1/mcp/test-runs/run1": testRun("done", { "claude-sonnet-5-5": "pass", "gpt-6-sol": "fail" }),
+      "GET /projects/p1/mcp/test-runs/run1": testRun("done", { "gpt-6.1-sol": "pass", "gpt-6-sol": "fail" }),
     },
     async (calls) => {
       process.exitCode = undefined;
-      await mcpTest(context(["mcp", "test", "--models", "claude-sonnet-5-5,gpt-6-sol", "--repeat", "2"], false));
+      await mcpTest(context(["mcp", "test", "--models", "gpt-6.1-sol,gpt-6-sol", "--repeat", "2"], false));
       const post = calls.find((c) => c.method === "POST");
       // The publish body's keys only: the listing's tools and revision stay behind.
       assert.deepEqual(post?.body, {
         draft: { policies: LISTING.policies, overrides: {}, groups: [], customTools: [], prompts: [], resources: [], toolMode: "auto", outageWarnings: true, errorGuides: {} },
-        models: ["claude-sonnet-5-5", "gpt-6-sol"],
+        models: ["gpt-6.1-sol", "gpt-6-sol"],
         repeat: 2,
       });
       assert.equal(process.exitCode, 1);
@@ -298,7 +298,7 @@ test("mcp test passes CI on a pass rate over --fail-under, and sends a draft fil
   writeFileSync(draftPath, JSON.stringify({ policies: {}, toolMode: "search" }));
   try {
     await withApi(
-      { "POST /projects/p1/mcp/test-runs": testRun("done", { "claude-sonnet-5-5": "pass", "gpt-6-sol": "flaky" }) },
+      { "POST /projects/p1/mcp/test-runs": testRun("done", { "gpt-6.1-sol": "pass", "gpt-6-sol": "flaky" }) },
       async (calls) => {
         process.exitCode = undefined;
         await mcpTest(context(["mcp", "test", "--draft", draftPath, "--task", "gen-get-pets", "--fail-under", "0.5"], false));
@@ -323,7 +323,7 @@ test("mcp test saves a tasks file first, and refuses bad flags", async () => {
       {
         "PUT /projects/p1/mcp/test-tasks": (call: Call) => ({ tasks: (call.body as { tasks: unknown[] }).tasks }),
         "GET /projects/p1/mcp/tools": LISTING,
-        "POST /projects/p1/mcp/test-runs": testRun("done", { "claude-sonnet-5-5": "pass" }),
+        "POST /projects/p1/mcp/test-runs": testRun("done", { "gpt-6.1-sol": "pass" }),
       },
       async (calls) => {
         await mcpTest(context(["mcp", "test", "--tasks", tasksPath], false));
