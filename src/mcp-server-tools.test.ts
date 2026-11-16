@@ -502,6 +502,25 @@ test("save_announcement refuses an edit that names no field", async () => {
   });
 });
 
+test("create_guide makes a draft without --allow-publish; update_guide needs a field to change", async () => {
+  await withServer(CLOSED, { "POST /projects/p1/guides": { guide: { id: "g1" } } }, async (client, calls) => {
+    const created = await call(client, "octri_create_guide", { title: "Quickstart", slug: "quickstart", body_mdx: "# Hi" });
+    assert.equal(created.isError, false);
+    assert.deepEqual(calls[0]?.body, { title: "Quickstart", slug: "quickstart", bodyMdx: "# Hi", published: false });
+
+    const empty = await call(client, "octri_update_guide", { guide_id: "g1" });
+    assert.equal(empty.isError, true);
+    assert.equal(calls.length, 1);
+  });
+});
+
+test("create_api_key with project_only scopes the key to the project", async () => {
+  await withServer({ ...CLOSED, allowCredentials: true }, { "POST /api-keys": { key: { id: "k1", name: "bot" }, plaintext: "ifk_x" } }, async (client, calls) => {
+    await call(client, "octri_create_api_key", { name: "bot", project_only: true });
+    assert.deepEqual(calls[0]?.body, { name: "bot", projectId: "p1" });
+  });
+});
+
 // ─── Ids that would re-target a request ───────────────────────────────────────
 
 test("a project_id that rewrites the path never reaches the API", async () => {

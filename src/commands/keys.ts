@@ -38,6 +38,7 @@ export async function keysList(ctx: Context): Promise<void> {
         { header: "prefix", value: (k) => dim(k.prefix ?? "-"), flex: 5 },
         { header: "last used", value: (k) => relativeTime(k.lastUsedAt), flex: 5 },
         { header: "expires", value: (k) => expiry(k.expiresAt), flex: 5 },
+        { header: "access", value: (k) => (k.project !== undefined ? `${k.project.name} only` : dim("all projects")), flex: 5 },
         { header: "created by", value: (k) => dim(k.createdBy ?? "-"), flex: 5 },
         { header: "id", value: (k) => dim(k.id), flex: 7, minWidth: 24 },
       ],
@@ -57,7 +58,7 @@ function expiry(iso: string | undefined): string {
 export async function keysCreate(ctx: Context): Promise<void> {
   const name = ctx.args.positionals[0] ?? flagString(ctx.args, "name");
   if (name === undefined) {
-    throw new Error("Usage: octri keys create <name> [--expires 2027-01-01]");
+    throw new Error("Usage: octri keys create <name> [--expires 2027-01-01] [--project-only]");
   }
 
   // Accept a plain date as well as a full timestamp, the API wants ISO 8601.
@@ -67,12 +68,17 @@ export async function keysCreate(ctx: Context): Promise<void> {
       ? undefined
       : new Date(/T/.test(expires) ? expires : `${expires}T00:00:00.000Z`).toISOString();
 
+  // Opt-in, never the stored default project: a key quietly limited to one
+  // project would fail on every other one.
+  const projectId = flagBool(ctx.args, "project-only") ? ctx.projectId() : undefined;
   const result = await withSpinner(`Creating ${bold(name)}`, () =>
-    api.createApiKey(ctx.client, name, expiresAt),
+    api.createApiKey(ctx.client, name, expiresAt, projectId),
   );
 
   emit(result, () => {
-    success(`Created ${bold(result.key.name)} ${dim(result.key.id)}`);
+    success(
+      `Created ${bold(result.key.name)} ${dim(result.key.id)}${result.key.project !== undefined ? ` for ${bold(result.key.project.name)} only` : ""}`,
+    );
     line();
     panel([result.plaintext], { title: "Your API key" });
     warn("This is the only time the key is shown. Store it now.");

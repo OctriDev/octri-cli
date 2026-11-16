@@ -1394,6 +1394,8 @@ export interface ApiKey {
   expiresAt?: string;
   createdAt?: string;
   createdBy?: string;
+  /** The one project a project-scoped key works for; absent for an org-wide key. */
+  project?: { id: string; name: string };
 }
 
 export async function listApiKeys(client: OctriClient): Promise<ApiKey[]> {
@@ -1403,15 +1405,24 @@ export async function listApiKeys(client: OctriClient): Promise<ApiKey[]> {
   return Array.isArray(body) ? body : (body.keys ?? []);
 }
 
-/** `plaintext` is returned once, on creation, and is never readable again. */
+/**
+ * `plaintext` is returned once, on creation, and is never readable again. With
+ * `projectId` the key works for that one project only, with its creator's own
+ * permissions there.
+ */
 export function createApiKey(
   client: OctriClient,
   name: string,
   expiresAt?: string,
+  projectId?: string,
 ): Promise<{ key: ApiKey; plaintext: string }> {
   return client.request("/api-keys", {
     method: "POST",
-    body: expiresAt === undefined ? { name } : { name, expiresAt },
+    body: {
+      name,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      ...(projectId !== undefined ? { projectId } : {}),
+    },
   });
 }
 
@@ -1565,6 +1576,31 @@ export function getGuide(
   guideId: string,
 ): Promise<Record<string, unknown>> {
   return client.request(`/projects/${projectId}/guides/${guideId}`);
+}
+
+/** A new guide, saved as an unpublished draft. */
+export function createGuide(
+  client: OctriClient,
+  projectId: string,
+  guide: { title: string; slug: string; bodyMdx: string; groupId?: string },
+): Promise<Record<string, unknown>> {
+  return client.request(`/projects/${projectId}/guides`, {
+    method: "POST",
+    body: { ...guide, published: false },
+  });
+}
+
+/** Saves changes to a guide's draft; readers see them once it is published. */
+export function updateGuide(
+  client: OctriClient,
+  projectId: string,
+  guideId: string,
+  changes: { title?: string; slug?: string; bodyMdx?: string },
+): Promise<Record<string, unknown>> {
+  return client.request(`/projects/${projectId}/guides/${guideId}`, {
+    method: "PATCH",
+    body: changes,
+  });
 }
 
 export function publishGuide(

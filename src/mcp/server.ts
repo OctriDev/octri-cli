@@ -1183,6 +1183,28 @@ function tools(options: ServeOptions): Tool[] {
       inputSchema: schema({ guide_id: { type: "string" } }, ["guide_id"]),
     },
     {
+      name: "octri_create_guide",
+      description:
+        "Create a guide from scratch as an unpublished draft. `body_mdx` is the page in MDX; `slug` is its URL segment (lowercase letters, digits, hyphens). Readers see nothing until octri_publish_guide.",
+      inputSchema: schema(
+        {
+          title: { type: "string" },
+          slug: { type: "string" },
+          body_mdx: { type: "string" },
+          group_id: { type: "string", description: "The guide group it sits in, from octri_list_guides. Omit for none." },
+        },
+        ["title", "slug", "body_mdx"],
+      ),
+    },
+    {
+      name: "octri_update_guide",
+      description: "Save changes to a guide's draft: its title, slug or MDX body. Readers see them once the guide is published.",
+      inputSchema: schema(
+        { guide_id: { type: "string" }, title: { type: "string" }, slug: { type: "string" }, body_mdx: { type: "string" } },
+        ["guide_id"],
+      ),
+    },
+    {
       name: "octri_get_docs_domain",
       description: "The docs site's custom domain, its DNS records and verification state.",
       inputSchema: schema({}),
@@ -1557,8 +1579,9 @@ function tools(options: ServeOptions): Tool[] {
     });
     list.push({
       name: "octri_create_api_key",
-      description: "Create an API key. The key reaches this conversation, and this is the only time it is shown. `expires` is a date or ISO datetime.",
-      inputSchema: schema({ name: { type: "string" }, expires: { type: "string" } }, ["name"]),
+      description:
+        "Create an API key. The key reaches this conversation, and this is the only time it is shown. `expires` is a date or ISO datetime. `project_only` makes it work for this project only, with your own permissions there.",
+      inputSchema: schema({ name: { type: "string" }, expires: { type: "string" }, project_only: { type: "boolean" } }, ["name"]),
     });
     list.push({
       name: "octri_connect_github",
@@ -2958,6 +2981,24 @@ async function dispatch(
     case "octri_get_guide":
       return api.getGuide(client, projectOf(ctx, args), stringArg(args, "guide_id"));
 
+    case "octri_create_guide":
+      return api.createGuide(client, projectOf(ctx, args), {
+        title: stringArg(args, "title"),
+        slug: stringArg(args, "slug"),
+        bodyMdx: typeof args.body_mdx === "string" ? args.body_mdx : "",
+        ...(typeof args.group_id === "string" && args.group_id !== "" ? { groupId: args.group_id } : {}),
+      });
+
+    case "octri_update_guide": {
+      const changes = {
+        ...optionalString(args, "title"),
+        ...optionalString(args, "slug"),
+        ...(typeof args.body_mdx === "string" ? { bodyMdx: args.body_mdx } : {}),
+      };
+      if (Object.keys(changes).length === 0) throw new Error("Name at least one of `title`, `slug` or `body_mdx` to change.");
+      return api.updateGuide(client, projectOf(ctx, args), stringArg(args, "guide_id"), changes);
+    }
+
     case "octri_publish_guide":
       requirePublish(ctx);
       return api.publishGuide(client, projectOf(ctx, args), stringArg(args, "guide_id"));
@@ -3158,7 +3199,7 @@ async function dispatch(
       requireCredentials(ctx);
       const expires = args.expires;
       const expiresAt = typeof expires === "string" && expires !== "" ? new Date(/T/.test(expires) ? expires : `${expires}T00:00:00.000Z`).toISOString() : undefined;
-      return api.createApiKey(client, stringArg(args, "name"), expiresAt);
+      return api.createApiKey(client, stringArg(args, "name"), expiresAt, args.project_only === true ? projectOf(ctx, args) : undefined);
     }
 
     case "octri_connect_github":
