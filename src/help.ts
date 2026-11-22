@@ -224,6 +224,14 @@ const GROUPS: Group[] = [
         description: "Site navigation (set <file.json> · publish)",
       },
       {
+        usage: "docs translate --locale <code>",
+        description: "AI translation on credits (--missing · --stale · --all · --publish · --yes)",
+      },
+      {
+        usage: "docs translations",
+        description: "How far each language has got (status [--locale <code>])",
+      },
+      {
         usage: "docs versions",
         description: "Published versions (publish · label · default)",
       },

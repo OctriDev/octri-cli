@@ -3497,3 +3497,118 @@ export function listDocsReleases(
 ): Promise<DocsReleasePage> {
   return client.request(`/projects/${projectId}/docs/releases`, { query: { page, limit } });
 }
+
+// ─── Docs translations (spec 11.4) ───────────────────────────────────────────
+
+/** What a translation run covers: untranslated text, stale text, or the whole language. */
+export type TranslationScope = "missing" | "stale" | "language";
+
+export interface TranslationEstimate {
+  locale: string;
+  sources: number;
+  segments: { total: number; model: number; memory: number; verbatim: number; waitingForPerson: number };
+  words: number;
+  credits: number;
+  affordable: boolean;
+}
+
+export interface TranslationJob {
+  id: string;
+  locale: string;
+  scope: string;
+  publish: boolean;
+  state: "queued" | "running" | "complete" | "paused" | "cancelled" | "failed";
+  message: string | null;
+  estimate: TranslationEstimate;
+  progress: { totalSegments: number; doneSegments: number };
+}
+
+export interface TranslationRunBody {
+  locale: string;
+  scope: TranslationScope;
+  publish?: boolean;
+}
+
+export async function estimateTranslation(
+  client: OctriClient,
+  projectId: string,
+  body: TranslationRunBody,
+): Promise<TranslationEstimate> {
+  const result = await client.request<{ estimate: TranslationEstimate }>(
+    `/projects/${projectId}/translations/estimate`,
+    { method: "POST", body },
+  );
+  return result.estimate;
+}
+
+/** Starts a run; `job` is null when nothing needs translating. */
+export function startTranslation(
+  client: OctriClient,
+  projectId: string,
+  body: TranslationRunBody,
+): Promise<{ job: TranslationJob | null; created?: boolean }> {
+  return client.request(`/projects/${projectId}/translations/jobs`, { method: "POST", body });
+}
+
+export interface TranslationCoverageCell {
+  total: number;
+  translated: number;
+  stale: number;
+  reviewed: number;
+  hasUnpublishedChanges: boolean;
+}
+
+export interface TranslationCoverage {
+  sourceLocale: string;
+  locales: { code: string; status: "draft" | "live"; readOnly: { code: string; message: string } | null }[];
+  rows: { kind: string; sourceId: string | null; label: string; cells: Record<string, TranslationCoverageCell> }[];
+}
+
+export async function translationCoverage(
+  client: OctriClient,
+  projectId: string,
+  locale?: string,
+): Promise<TranslationCoverage> {
+  const result = await client.request<{ coverage: TranslationCoverage }>(
+    `/projects/${projectId}/translations/coverage`,
+    locale !== undefined ? { query: { locale } } : {},
+  );
+  return result.coverage;
+}
+
+/** One language's totals across every row of the coverage grid. */
+export interface LanguageCoverage {
+  code: string;
+  status: "draft" | "live";
+  readOnly: string | null;
+  total: number;
+  translated: number;
+  stale: number;
+  reviewed: number;
+  unpublished: number;
+}
+
+export function summariseCoverage(coverage: TranslationCoverage): LanguageCoverage[] {
+  return coverage.locales.map((locale) => {
+    const sum: LanguageCoverage = {
+      code: locale.code,
+      status: locale.status,
+      readOnly: locale.readOnly?.message ?? null,
+      total: 0,
+      translated: 0,
+      stale: 0,
+      reviewed: 0,
+      unpublished: 0,
+    };
+    for (const row of coverage.rows) {
+      const cell = row.cells[locale.code];
+      if (cell === undefined) continue;
+      sum.total += cell.total;
+      sum.translated += cell.translated;
+      sum.stale += cell.stale;
+      sum.reviewed += cell.reviewed;
+      if (cell.hasUnpublishedChanges) sum.unpublished += 1;
+    }
+    return sum;
+  });
+}

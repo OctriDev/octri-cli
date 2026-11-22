@@ -80,6 +80,9 @@ octri docs nav publish
 octri docs endpoints add POST /refunds --summary "Refund a payment"
 octri docs endpoints publish
 
+octri docs translations status
+octri docs translate --locale fr --stale
+
 octri docs components push ./components/Banner.jsx
 octri docs buttons add "Sign up" https://app.example.com --style primary
 ```

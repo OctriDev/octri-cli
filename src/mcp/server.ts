@@ -1153,6 +1153,25 @@ function tools(options: ServeOptions): Tool[] {
 
     // ── Docs ─────────────────────────────────────────────────────────────────
     {
+      name: "octri_translations_status",
+      description: "How far each docs language has got: translated, stale, reviewed and unpublished, per language. With `locale`, also the pages and items not done in it.",
+      inputSchema: schema({ locale: { type: "string", description: "A language code, e.g. fr or pt-BR." } }),
+    },
+    {
+      name: "octri_translate_docs",
+      description:
+        "AI translation of the docs into one language, on the org's credits. Without `confirm: true` it only returns the credit estimate and spends nothing: show it to the person and call again with `confirm: true` once they agree. `scope` is missing (default), stale or all. `publish: true` publishes as it goes and needs --allow-publish.",
+      inputSchema: schema(
+        {
+          locale: { type: "string", description: "A language code the site has, e.g. fr." },
+          scope: { type: "string", enum: ["missing", "stale", "all"] },
+          publish: { type: "boolean" },
+          confirm: { type: "boolean", description: "true starts the run after the person agreed to the estimate." },
+        },
+        ["locale"],
+      ),
+    },
+    {
       name: "octri_generate_doc_pages",
       description: "Queue docs generation for missing and stale pages, or every page with `all: true`. `clear_overrides` discards manual edits and needs --allow-delete.",
       inputSchema: schema({ all: { type: "boolean" }, clear_overrides: { type: "boolean" } }),
@@ -2955,6 +2974,33 @@ async function dispatch(
     }
 
     // ── Docs ─────────────────────────────────────────────────────────────────
+
+    case "octri_translations_status": {
+      const locale = typeof args.locale === "string" && args.locale !== "" ? args.locale : undefined;
+      const coverage = await api.translationCoverage(client, projectOf(ctx, args), locale);
+      return {
+        sourceLocale: coverage.sourceLocale,
+        languages: api.summariseCoverage(coverage),
+        ...(locale !== undefined ? { rows: coverage.rows } : {}),
+      };
+    }
+
+    case "octri_translate_docs": {
+      const projectId = projectOf(ctx, args);
+      const scope = enumArg(args, "scope", ["missing", "stale", "all"] as const) ?? "missing";
+      const publish = args.publish === true;
+      if (publish) requirePublish(ctx);
+      const body: api.TranslationRunBody = {
+        locale: stringArg(args, "locale"),
+        scope: scope === "all" ? "language" : scope,
+        ...(publish ? { publish: true } : {}),
+      };
+      const estimate = await api.estimateTranslation(client, projectId, body);
+      if (args.confirm !== true || estimate.segments.model === 0) {
+        return { estimate, started: false, ...(estimate.segments.model === 0 ? { note: "Nothing to translate." } : {}) };
+      }
+      return { estimate, started: true, ...(await api.startTranslation(client, projectId, body)) };
+    }
 
     case "octri_generate_doc_pages": {
       const clearOverrides = args.clear_overrides === true;

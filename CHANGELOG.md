@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `octri docs translate --locale fr [--missing|--stale|--all] [--publish] [--yes]`
+  translates the docs into a language with AI, on credits. It prints the
+  estimate and asks first; without a terminal it stops there unless `--yes`.
+- `octri docs translations status [--locale fr]` shows how far each language
+  has got.
+- MCP tools `octri_translate_docs` (estimate only until `confirm: true`) and
+  `octri_translations_status`.
+
 ## 1.0.8
 
 - `octri mcp serve` now has a tool for every CLI command. A test fails when a

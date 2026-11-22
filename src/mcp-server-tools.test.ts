@@ -261,6 +261,8 @@ const CLI_TOOLS: Record<string, string> = {
   "docs show": "octri_get_doc_page",
   "docs changelog": "octri_list_docs_changelog",
   "docs releases": "octri_list_docs_releases",
+  "docs translate": "octri_translate_docs",
+  "docs translations status": "octri_translations_status",
   "docs nav show": "octri_get_docs_nav",
   "docs nav set": "octri_set_docs_nav",
   "docs nav publish": "octri_publish_docs_nav",
@@ -587,4 +589,56 @@ test("an installation's link-access address never reaches the agent", async () =
       assert.doesNotMatch(restricted.text, /i\/inst_linklinklinklinklinkli\/mcp/);
     },
   );
+});
+
+const ESTIMATE = {
+  estimate: { locale: "fr", sources: 4, segments: { total: 40, model: 30, memory: 8, verbatim: 2, waitingForPerson: 0 }, words: 900, credits: 2, affordable: true },
+};
+
+test("translate_docs returns the estimate and spends nothing until confirm: true", async () => {
+  const routes = {
+    "POST /projects/p1/translations/estimate": ESTIMATE,
+    "POST /projects/p1/translations/jobs": { job: { id: "job_1", state: "queued" }, created: true },
+  };
+  await withServer(CLOSED, routes, async (client, calls) => {
+    const asked = await call(client, "octri_translate_docs", { locale: "fr", scope: "stale" });
+    assert.equal(asked.isError, false, asked.text);
+    assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ["POST /projects/p1/translations/estimate"]);
+    assert.deepEqual(calls[0]?.body, { locale: "fr", scope: "stale" });
+    assert.match(asked.text, /"started": false/);
+
+    const run = await call(client, "octri_translate_docs", { locale: "fr", scope: "all", confirm: true });
+    assert.equal(run.isError, false, run.text);
+    assert.deepEqual(calls.at(-1)?.body, { locale: "fr", scope: "language" });
+    assert.equal(calls.at(-1)?.path, "/projects/p1/translations/jobs");
+
+    // Publishing as it goes is a publish: closed without --allow-publish.
+    const before = calls.length;
+    const publish = await call(client, "octri_translate_docs", { locale: "fr", publish: true, confirm: true });
+    assert.equal(publish.isError, true);
+    assert.match(publish.text, /--allow-publish/);
+    assert.equal(calls.length, before);
+  });
+});
+
+test("translations_status sums each language across the coverage grid", async () => {
+  const coverage = {
+    coverage: {
+      sourceLocale: "en",
+      locales: [{ code: "fr", status: "live", readOnly: null }, { code: "de", status: "draft", readOnly: { code: "LOCALE_READ_ONLY", message: "Over the cap." } }],
+      rows: [
+        { kind: "guide", sourceId: "g1", label: "Quickstart", cells: { fr: { total: 10, translated: 10, stale: 1, reviewed: 9, hasUnpublishedChanges: true }, de: { total: 10, translated: 0, stale: 0, reviewed: 0, hasUnpublishedChanges: false } } },
+        { kind: "nav", sourceId: null, label: "Navigation", cells: { fr: { total: 5, translated: 2, stale: 0, reviewed: 2, hasUnpublishedChanges: false } } },
+      ],
+    },
+  };
+  await withServer(CLOSED, { "GET /projects/p1/translations/coverage": coverage }, async (client) => {
+    const result = await call(client, "octri_translations_status");
+    assert.equal(result.isError, false, result.text);
+    const { languages } = JSON.parse(result.text) as { languages: { code: string; total: number; translated: number; stale: number; unpublished: number; readOnly: string | null }[] };
+    assert.deepEqual(languages.map((l) => [l.code, l.translated, l.total, l.stale, l.unpublished, l.readOnly]), [
+      ["fr", 12, 15, 1, 1, null],
+      ["de", 0, 10, 0, 0, "Over the cap."],
+    ]);
+  });
 });

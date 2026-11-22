@@ -29,6 +29,7 @@ import * as orgs from "./commands/orgs.js";
 import * as projects from "./commands/projects.js";
 import * as sdk from "./commands/sdk.js";
 import * as specs from "./commands/specs.js";
+import * as translations from "./commands/translations.js";
 import * as webhooks from "./commands/webhooks.js";
 import { createContext, type Context } from "./context.js";
 import { printHelp } from "./help.js";
@@ -153,6 +154,7 @@ export const ROUTES: Record<string, Handler> = {
   "docs show": docs.docsShow,
   "docs changelog": docs.docsChangelog,
   "docs releases": docs.docsReleases,
+  "docs translate": translations.docsTranslate,
   "mcp tools": docs.mcpTools,
   "mcp usage": mcp.mcpUsage,
   "mcp calls": mcp.mcpCalls,
@@ -363,6 +365,10 @@ export const SUBROUTES: Record<string, SubGroup> = {
       publish: docs.docsPublishDraft,
       title: docs.docsSetTitle,
     },
+  },
+  "docs translations": {
+    default: "status",
+    actions: { status: translations.docsTranslationsStatus },
   },
   "docs nav": {
     default: "show",
