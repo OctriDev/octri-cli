@@ -3000,6 +3000,8 @@ async function dispatch(
       if (args.confirm !== true || nothing) {
         return { estimate, started: false, ...(nothing ? { note: "Nothing to translate." } : {}) };
       }
+      const short = api.unaffordableRun(estimate);
+      if (short !== null) throw new Error(short);
       return { estimate, started: true, ...(await api.startTranslation(client, projectId, body)) };
     }
 

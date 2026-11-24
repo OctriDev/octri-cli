@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { unaffordableRun } from "./api.js";
 import { createServer, type ServeOptions } from "./mcp/server.js";
 import { PROXY_VARIABLES } from "./proxy.js";
 import { ROUTES, SUBROUTES } from "./run.js";
@@ -643,6 +644,31 @@ test("translate_docs starts a free run whose text all comes from memory", async 
 // translation row in that language. Summing cells alone, a language with one
 // page done and a hundred never started read 100% translated, and the pages
 // never started were left out of "not done".
+// Battle test round 2 (decision 8): a confirmed run the org can't afford was
+// started anyway and paused at once. It is refused before starting, saying
+// what it needs and what the org has.
+test("translate_docs refuses a confirmed run the org can't afford, and starts nothing", async () => {
+  const routes = {
+    "POST /projects/p1/translations/estimate": {
+      estimate: { locale: "fr", sources: 4, segments: { total: 40, model: 30, memory: 8, verbatim: 2, waitingForPerson: 0 }, words: 9000, credits: 18, affordable: false, balance: 5 },
+    },
+    "POST /projects/p1/translations/jobs": { job: { id: "job_3", state: "queued" }, created: true },
+  };
+  await withServer(CLOSED, routes, async (client, calls) => {
+    const run = await call(client, "octri_translate_docs", { locale: "fr", confirm: true });
+    assert.equal(run.isError, true, run.text);
+    assert.match(run.text, /18 credits/);
+    assert.match(run.text, /has 5/);
+    assert.deepEqual(calls.map((c) => c.path), ["/projects/p1/translations/estimate"]);
+  });
+});
+
+test("unaffordableRun names what the run needs and what the org has", () => {
+  const estimate = { locale: "fr", sources: 1, segments: { total: 1, model: 1, memory: 0, verbatim: 0, waitingForPerson: 0 }, words: 600, credits: 2, affordable: false, balance: 1 };
+  assert.match(unaffordableRun(estimate) ?? "", /about 2 credits.*has 1/);
+  assert.equal(unaffordableRun({ ...estimate, affordable: true }), null);
+});
+
 test("translations_status counts the items a language hasn't started", async () => {
   const coverage = {
     coverage: {

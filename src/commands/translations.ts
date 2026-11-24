@@ -60,6 +60,11 @@ export async function docsTranslate(ctx: Context): Promise<void> {
   }
 
   const yes = flagBool(ctx.args, "yes");
+  const short = api.unaffordableRun(estimate);
+  if (yes && short !== null) {
+    printEstimate(estimate, scope.label, publish);
+    throw new Error(short);
+  }
   if (!yes) {
     if (isJson() || process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
       emit({ estimate, job: null, confirmed: false }, () => {
@@ -69,8 +74,9 @@ export async function docsTranslate(ctx: Context): Promise<void> {
       return;
     }
     printEstimate(estimate, scope.label, publish);
-    if (!estimate.affordable) {
-      warn("The organisation doesn't have enough credits for this run. Top up, then run it again.");
+    if (short !== null) {
+      warn(short);
+      process.exitCode = 1;
       return;
     }
     if (!(await confirm(`Spend about ${estimate.credits} credits?`))) {

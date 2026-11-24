@@ -3510,6 +3510,8 @@ export interface TranslationEstimate {
   words: number;
   credits: number;
   affordable: boolean;
+  /** The org's credits right now; absent from an API older than this CLI. */
+  balance?: number;
 }
 
 export interface TranslationJob {
@@ -3548,6 +3550,16 @@ export async function estimateTranslation(
  */
 export function nothingToTranslate(estimate: TranslationEstimate): boolean {
   return estimate.segments.total === 0;
+}
+
+/**
+ * Why a run can't start for lack of credits, or null when it can. A run the
+ * org can't afford would start and pause at once, so it is refused instead.
+ */
+export function unaffordableRun(estimate: TranslationEstimate): string | null {
+  if (estimate.affordable) return null;
+  const has = estimate.balance !== undefined ? `, and the organisation has ${estimate.balance}` : ", more than the organisation has";
+  return `Not enough AI credits: this run needs about ${estimate.credits} credits${has}. Top up under Settings, Billing, then run it again.`;
 }
 
 /** Starts a run; `job` is null when nothing needs translating. */
