@@ -74,21 +74,46 @@ export async function docsChangelog(ctx: Context): Promise<void> {
 
   emit(result, () => {
     heading("Changelog");
-    const entries = (result["entries"] ?? result["changelog"]) as
-      | { version?: string; title?: string; createdAt?: string; summary?: string }[]
-      | undefined;
+    const entries = (result["entries"] ?? result["changelog"]) as ChangelogListEntry[] | undefined;
 
     if (entries === undefined || entries.length === 0) {
       note("No changelog entries.");
       return;
     }
     for (const entry of entries) {
-      line(
-        `  ${bold(entry.version ?? entry.title ?? "-")} ${dim(relativeTime(entry.createdAt))}`,
-      );
-      if (entry.summary !== undefined) line(dim(`    ${entry.summary}`));
+      const span = entry.fromVersion !== undefined && entry.toVersion !== undefined
+        ? `${entry.fromVersion} → ${entry.toVersion}`
+        : (entry.toVersion ?? entry.version ?? entry.title ?? "-");
+      line(`  ${bold(span)} ${dim(relativeTime(entry.generatedAt ?? entry.createdAt))}${entry.hasBreakingChanges === true ? ` ${yellow("breaking")}` : ""}`);
+      const summary = changelogSummary(entry.summary);
+      if (summary !== "") line(dim(`    ${summary}`));
     }
   });
+}
+
+/** One changelog entry as GET /changelog lists it. */
+interface ChangelogListEntry {
+  fromVersion?: string;
+  toVersion?: string;
+  generatedAt?: string;
+  hasBreakingChanges?: boolean;
+  summary?: string | { added?: number; removed?: number; changed?: number; totalBreaking?: number };
+  // Older shapes, kept so an older API still prints something useful.
+  version?: string;
+  title?: string;
+  createdAt?: string;
+}
+
+/** "1 added, 2 changed", from the counts the API returns (or a summary string). */
+export function changelogSummary(summary: ChangelogListEntry["summary"]): string {
+  if (summary === undefined) return "";
+  if (typeof summary === "string") return summary;
+  const parts = [
+    [summary.added, "added"],
+    [summary.removed, "removed"],
+    [summary.changed, "changed"],
+  ] as const;
+  return parts.filter(([n]) => (n ?? 0) > 0).map(([n, label]) => `${n} ${label}`).join(", ");
 }
 
 /**
