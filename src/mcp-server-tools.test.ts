@@ -621,6 +621,24 @@ test("translate_docs returns the estimate and spends nothing until confirm: true
   });
 });
 
+// Battle test: text the run fills from translation memory, or keeps as
+// written (code only), costs nothing but still has to be written. An estimate
+// with no model segments was answered "Nothing to translate".
+test("translate_docs starts a free run whose text all comes from memory", async () => {
+  const routes = {
+    "POST /projects/p1/translations/estimate": {
+      estimate: { locale: "fr", sources: 2, segments: { total: 5, model: 0, memory: 4, verbatim: 1, waitingForPerson: 0 }, words: 0, credits: 0, affordable: true },
+    },
+    "POST /projects/p1/translations/jobs": { job: { id: "job_2", state: "queued" }, created: true },
+  };
+  await withServer(CLOSED, routes, async (client, calls) => {
+    const run = await call(client, "octri_translate_docs", { locale: "fr", confirm: true });
+    assert.equal(run.isError, false, run.text);
+    assert.equal(calls.at(-1)?.path, "/projects/p1/translations/jobs");
+    assert.match(run.text, /"started": true/);
+  });
+});
+
 test("translations_status sums each language across the coverage grid", async () => {
   const coverage = {
     coverage: {

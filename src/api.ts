@@ -3541,6 +3541,15 @@ export async function estimateTranslation(
   return result.estimate;
 }
 
+/**
+ * Whether a run would do nothing. Text from translation memory, or kept as
+ * written (code only), costs nothing but is still written by the run, so a
+ * run with no model text is not "nothing": only one with no segments at all.
+ */
+export function nothingToTranslate(estimate: TranslationEstimate): boolean {
+  return estimate.segments.total === 0;
+}
+
 /** Starts a run; `job` is null when nothing needs translating. */
 export function startTranslation(
   client: OctriClient,

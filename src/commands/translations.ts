@@ -54,7 +54,7 @@ export async function docsTranslate(ctx: Context): Promise<void> {
     api.estimateTranslation(ctx.client, projectId, body),
   );
 
-  if (estimate.segments.model === 0) {
+  if (api.nothingToTranslate(estimate)) {
     emit({ estimate, job: null }, () => success(`Nothing to translate into ${bold(locale)}: ${scope.label} is already done.`));
     return;
   }

@@ -2996,8 +2996,9 @@ async function dispatch(
         ...(publish ? { publish: true } : {}),
       };
       const estimate = await api.estimateTranslation(client, projectId, body);
-      if (args.confirm !== true || estimate.segments.model === 0) {
-        return { estimate, started: false, ...(estimate.segments.model === 0 ? { note: "Nothing to translate." } : {}) };
+      const nothing = api.nothingToTranslate(estimate);
+      if (args.confirm !== true || nothing) {
+        return { estimate, started: false, ...(nothing ? { note: "Nothing to translate." } : {}) };
       }
       return { estimate, started: true, ...(await api.startTranslation(client, projectId, body)) };
     }
