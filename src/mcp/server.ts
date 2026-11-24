@@ -1154,7 +1154,7 @@ function tools(options: ServeOptions): Tool[] {
     // ── Docs ─────────────────────────────────────────────────────────────────
     {
       name: "octri_translations_status",
-      description: "How far each docs language has got: translated, stale, reviewed and unpublished, per language. With `locale`, also the pages and items not done in it.",
+      description: "How far each docs language has got: translated, stale, reviewed, unpublished and not started, per language. With `locale`, also the pages and items not done in it.",
       inputSchema: schema({ locale: { type: "string", description: "A language code, e.g. fr or pt-BR." } }),
     },
     {

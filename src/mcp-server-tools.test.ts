@@ -639,6 +639,31 @@ test("translate_docs starts a free run whose text all comes from memory", async 
   });
 });
 
+// Battle test (local stack): the grid has a cell only where an item has a
+// translation row in that language. Summing cells alone, a language with one
+// page done and a hundred never started read 100% translated, and the pages
+// never started were left out of "not done".
+test("translations_status counts the items a language hasn't started", async () => {
+  const coverage = {
+    coverage: {
+      sourceLocale: "en",
+      locales: [{ code: "fr", status: "live", readOnly: null }],
+      rows: [
+        { kind: "guide", sourceId: "g1", label: "Quickstart", cells: { fr: { total: 10, translated: 10, stale: 0, reviewed: 10, hasUnpublishedChanges: false } } },
+        { kind: "endpoint", sourceId: "e1", label: "Create a pet", cells: {} },
+        // Site settings nobody translated in any language: usually nothing to translate.
+        { kind: "site", sourceId: null, label: "Site settings", cells: {} },
+      ],
+    },
+  };
+  await withServer(CLOSED, { "GET /projects/p1/translations/coverage": coverage }, async (client) => {
+    const result = await call(client, "octri_translations_status");
+    assert.equal(result.isError, false, result.text);
+    const { languages } = JSON.parse(result.text) as { languages: { code: string; notStarted: number }[] };
+    assert.deepEqual(languages.map((l) => [l.code, l.notStarted]), [["fr", 1]]);
+  });
+});
+
 test("translations_status sums each language across the coverage grid", async () => {
   const coverage = {
     coverage: {

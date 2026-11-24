@@ -130,12 +130,14 @@ export async function docsTranslationsStatus(ctx: Context): Promise<void> {
         { header: "stale", value: (l) => (l.stale > 0 ? yellow(String(l.stale)) : dim("0")), flex: 4 },
         { header: "reviewed", value: (l) => percent(l.reviewed, l.total), flex: 4 },
         { header: "unpublished", value: (l) => (l.unpublished > 0 ? String(l.unpublished) : dim("0")), flex: 4 },
+        { header: "not started", value: (l) => (l.notStarted > 0 ? yellow(String(l.notStarted)) : dim("0")), flex: 4 },
       ],
       { emptyMessage: "This site has one language. Add one in API Studio under Settings, Languages." },
     );
     if (locale === undefined) return;
     const code = languages[0]?.code ?? locale;
     const behind = coverage.rows.filter((row) => {
+      if (api.notStartedIn(row, code)) return true;
       const cell = row.cells[code];
       return cell !== undefined && (cell.translated < cell.total || cell.stale > 0);
     });
@@ -147,8 +149,8 @@ export async function docsTranslationsStatus(ctx: Context): Promise<void> {
       [
         { header: "item", value: (row) => row.label, flex: 1, minWidth: 16 },
         { header: "kind", value: (row) => dim(row.kind), flex: 5 },
-        { header: "translated", value: (row) => { const c = row.cells[code]!; return `${c.translated}/${c.total}`; }, flex: 4 },
-        { header: "stale", value: (row) => String(row.cells[code]!.stale), flex: 5 },
+        { header: "translated", value: (row) => { const c = row.cells[code]; return c === undefined ? yellow("not started") : `${c.translated}/${c.total}`; }, flex: 4 },
+        { header: "stale", value: (row) => String(row.cells[code]?.stale ?? 0), flex: 5 },
       ],
     );
   });

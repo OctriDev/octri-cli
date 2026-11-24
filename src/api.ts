@@ -3595,6 +3595,21 @@ export interface LanguageCoverage {
   stale: number;
   reviewed: number;
   unpublished: number;
+  /**
+   * Items with no translation in this language yet. The grid has no cell for
+   * them, so `total` counts only items started: a language one page into a
+   * hundred reads as done without this.
+   */
+  notStarted: number;
+}
+
+/**
+ * Whether `row` is an item `code` hasn't started. Site settings no language
+ * has a cell for are left out: usually the site has no text to translate.
+ */
+export function notStartedIn(row: TranslationCoverage["rows"][number], code: string): boolean {
+  if (row.cells[code] !== undefined) return false;
+  return !(row.kind === "site" && Object.keys(row.cells).length === 0);
 }
 
 export function summariseCoverage(coverage: TranslationCoverage): LanguageCoverage[] {
@@ -3608,8 +3623,10 @@ export function summariseCoverage(coverage: TranslationCoverage): LanguageCovera
       stale: 0,
       reviewed: 0,
       unpublished: 0,
+      notStarted: 0,
     };
     for (const row of coverage.rows) {
+      if (notStartedIn(row, locale.code)) sum.notStarted += 1;
       const cell = row.cells[locale.code];
       if (cell === undefined) continue;
       sum.total += cell.total;
