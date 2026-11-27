@@ -20,12 +20,12 @@
       "sizes": ["192x192"]
     }
   ],
-  "version": "1.0.8",
+  "version": "1.0.9",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@octri/cli",
-      "version": "1.0.8",
+      "version": "1.0.9",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

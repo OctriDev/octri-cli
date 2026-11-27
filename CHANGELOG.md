@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.9
 
 - `octri docs translate --locale fr [--missing|--stale|--all] [--publish] [--yes]`
   translates the docs into a language with AI, on credits. It prints the
