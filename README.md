@@ -326,8 +326,8 @@ assistant can read the message and correct itself.
 [Swift](https://github.com/octridev/octri-swift) ·
 [Dart](https://github.com/octridev/octri-dart)
 
-[Documentation](https://octri.dev/developers/cli/overview) ·
+[Documentation](https://octri.dev/developers/cli/get-started/overview) ·
 [Pricing](https://octri.dev/pricing) ·
-[Changelog](https://octri.dev/developers/changelog)
+[Changelog](https://github.com/octridev/octri-cli/blob/main/CHANGELOG.md)
 
 MIT licensed.
