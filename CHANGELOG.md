@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - `octri mcp serve` runs on MCP SDK v2 (`@modelcontextprotocol/server` in place
   of `@modelcontextprotocol/sdk`) and serves protocol revision 2026-07-28 next
