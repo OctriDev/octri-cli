@@ -299,8 +299,9 @@ assistant can read the message and correct itself.
 - Artifact archives are extracted by hand-rolled `tar` and `zip` readers, so
   neither binary needs to be installed. Both refuse entries that would write
   outside the destination directory.
-- `@modelcontextprotocol/sdk` is the only runtime dependency. Colour, spinners,
-  progress bars, tables and prompts are all local.
+- The runtime dependencies are `@modelcontextprotocol/server` and `undici`,
+  which loads only when a proxy variable is set. Colour, spinners, progress
+  bars, tables and prompts are all local.
 
 ---
 

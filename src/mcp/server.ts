@@ -30,13 +30,8 @@ import {
 } from "node:fs";
 import { join, relative, resolve as resolvePath, sep } from "node:path";
 
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-  type Tool,
-} from "@modelcontextprotocol/sdk/types.js";
+import { Server, type Tool } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 
 import * as api from "../api.js";
 import { extract, safeArtifactFilename } from "../archive.js";
@@ -3530,11 +3525,11 @@ export function createServer(settings: Resolved, options: ServeOptions): Server 
     { capabilities: { tools: {} } },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, () => ({
+  server.setRequestHandler("tools/list", () => ({
     tools: tools(options),
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler("tools/call", async (request) => {
     const args = (request.params.arguments ?? {}) as Args;
     try {
       assertSafeIds(args);
@@ -3572,10 +3567,11 @@ function settingsFor(options: ServeOptions): Resolved {
 
 export async function serve(options: ServeOptions): Promise<void> {
   const settings = settingsFor(options);
-  const server = createServer(settings, options);
 
   // stdio only: stdout is the protocol channel, so nothing else may write there.
-  await server.connect(new StdioServerTransport());
+  // The first message picks the protocol: a 2025 initialize, or a 2026-07-28
+  // request on its own. Either way one server serves the whole connection.
+  serveStdio(() => createServer(settings, options));
   process.stderr.write(
     `octri mcp: serving ${tools(options).length} tools against ${settings.apiUrl}\n`,
   );

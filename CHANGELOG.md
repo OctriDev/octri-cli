@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `octri mcp serve` runs on MCP SDK v2 (`@modelcontextprotocol/server` in place
+  of `@modelcontextprotocol/sdk`) and serves protocol revision 2026-07-28 next
+  to the 2025 revisions. A client that negotiates it sends each request on its
+  own; the tools and their flags are the same in both.
+
 ## 1.0.9
 
 - `octri docs translate --locale fr [--missing|--stale|--all] [--publish] [--yes]`
