@@ -75,6 +75,10 @@ export function parse(argv: readonly string[], maxDepth = 2): ParsedArgs {
   const rest: string[] = [];
 
   let i = 0;
+  // A flag ends the command path only once the path has begun: global flags
+  // may come first (`octri --project p1 sdk build`), as most CLIs allow.
+  // Before this, that line printed the help and exited 0, which a CI job
+  // reads as success.
   let seenFlag = false;
 
   while (i < argv.length) {
@@ -86,7 +90,7 @@ export function parse(argv: readonly string[], maxDepth = 2): ParsedArgs {
     }
 
     if (token.startsWith("--")) {
-      seenFlag = true;
+      if (command.length > 0) seenFlag = true;
       const body = token.slice(2);
       const eq = body.indexOf("=");
 
@@ -117,7 +121,7 @@ export function parse(argv: readonly string[], maxDepth = 2): ParsedArgs {
     }
 
     if (token.startsWith("-") && token.length > 1) {
-      seenFlag = true;
+      if (command.length > 0) seenFlag = true;
       // Short flags may be clustered (`-qj`); only the last one may take a
       // value, and whether it did decides how many tokens we consume.
       const letters = [...token.slice(1)];

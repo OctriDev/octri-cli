@@ -70,3 +70,13 @@ test("a value that looks like a flag is not consumed as one", () => {
   assert.equal(args.flags["out"], true);
   assert.equal(args.flags["json"], true);
 });
+
+test("global flags may come before the command", () => {
+  const args = parse(["--project", "p1", "--json", "sdk", "build", "extra"]);
+  assert.deepEqual(args.command, ["sdk", "build"]);
+  assert.deepEqual(args.positionals, ["extra"]);
+  assert.equal(args.flags.project, "p1");
+  assert.equal(args.flags.json, true);
+  // Once the path has begun, a flag still ends it.
+  assert.deepEqual(parse(["sdk", "--lang", "go", "build"]).command, ["sdk"]);
+});

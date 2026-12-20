@@ -318,6 +318,8 @@ const CLI_TOOLS: Record<string, string> = {
   "mcp plugin": "octri_get_claude_plugin",
   "mcp test": "octri_run_mcp_test",
   "mcp changes": "octri_get_mcp_changes",
+  "mcp history": "octri_get_mcp_history",
+  "mcp rollback": "octri_rollback_mcp",
   "mcp outages": "octri_get_mcp_outages",
   "mcp permissions list": "octri_get_mcp_permissions",
   "mcp permissions set": "octri_set_mcp_permission",

@@ -875,6 +875,16 @@ function tools(options: ServeOptions): Tool[] {
       inputSchema: schema({}),
     },
     {
+      name: "octri_get_mcp_history",
+      description:
+        "The MCP's publish history, newest first: each MCP Publish or rollback, who did it, and what it changed from the one before (tools added, removed or changed; settings). With `seq`: that publish, its package targets rebuilt from it (npm, PyPI, Docker, Worker, Claude Code plugin; file, size, sha256), and what rolling back to it would change, including what the docs changed since (a rollback never touches the docs).",
+      inputSchema: schema({
+        seq: { type: "number", description: "One publish's number." },
+        limit: { type: "number", description: "1 to 200. Defaults to 20." },
+        before: { type: "number", description: "Only publishes numbered below this." },
+      }),
+    },
+    {
       name: "octri_get_mcp_outages",
       description:
         "Which MCP tools have an uptime check behind them, and which are down or degraded now.",
@@ -1301,6 +1311,18 @@ function tools(options: ServeOptions): Tool[] {
   ];
 
   if (options.allowPublish) {
+    list.push({
+      name: "octri_rollback_mcp",
+      description:
+        "Publish an earlier MCP publish again (octri_get_mcp_history), as a new publish: every agent is served it at once. Rolls back the MCP only, never the docs or the SDK release. `republish` also publishes the package again, as a new version, to registries that had a release.",
+      inputSchema: schema(
+        {
+          seq: { type: "number" },
+          republish: { type: "array", items: { type: "string", enum: ["npm", "pypi"] } },
+        },
+        ["seq"],
+      ),
+    });
     list.push({
       name: "octri_publish_doc_page",
       description: "Publish one page's draft. Readers see it at once.",
@@ -2595,6 +2617,41 @@ async function dispatch(
 
     case "octri_get_mcp_changes":
       return api.getMcpChanges(client, projectOf(ctx, args));
+
+    case "octri_get_mcp_history": {
+      const projectId = projectOf(ctx, args);
+      if (typeof args.seq === "number") {
+        const seq = Math.trunc(args.seq);
+        const [history, artifacts, preview] = await Promise.all([
+          api.getMcpHistory(client, projectId, { before: seq + 1, limit: 1 }),
+          api.getMcpSnapshotArtifacts(client, projectId, seq),
+          api.previewMcpRollback(client, projectId, seq),
+        ]);
+        const entry = history.entries.find((e) => e.seq === seq);
+        if (entry === undefined) throw new Error(`No publish #${seq} in this project's history.`);
+        return { entry, artifacts: artifacts.artifacts, rollback: preview };
+      }
+      return api.getMcpHistory(client, projectId, {
+        limit: Math.min(Math.max(Math.trunc(numberArg(args, "limit", 20)), 1), 200),
+        ...(typeof args.before === "number" ? { before: Math.trunc(args.before) } : {}),
+      });
+    }
+
+    case "octri_rollback_mcp": {
+      if (!ctx.options.allowPublish) throw new Error("Publishing is disabled. Restart with --allow-publish.");
+      const projectId = projectOf(ctx, args);
+      if (typeof args.seq !== "number") throw new Error("`seq` is the publish to roll back to.");
+      const seq = Math.trunc(args.seq);
+      const registries = Array.isArray(args.republish) ? args.republish : [];
+      for (const registry of registries) {
+        if (registry !== "npm" && registry !== "pypi") throw new Error("`republish` takes npm, pypi or both.");
+      }
+      const preview = await api.previewMcpRollback(client, projectId, seq);
+      return api.rollbackMcp(client, projectId, seq, {
+        revision: preview.revision,
+        ...(registries.length > 0 ? { republish: { npm: registries.includes("npm"), pypi: registries.includes("pypi") } } : {}),
+      });
+    }
 
     case "octri_get_mcp_outages":
       return api.getMcpOutages(client, projectOf(ctx, args));

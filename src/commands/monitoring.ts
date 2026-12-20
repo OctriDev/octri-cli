@@ -572,17 +572,61 @@ export async function monitoringChecks(ctx: Context): Promise<void> {
   });
 }
 
+/** A run result passed when the service reports it ok (or "up" on older builds). */
+function checkPassed(result: Record<string, unknown>): boolean {
+  return result["ok"] === true || result["up"] === true;
+}
+
+/**
+ * Runs one check by id, or every enabled check with `--all`. Any failure, or
+ * `--all` finding no enabled check, sets exit code 1, so the command can gate
+ * a CI pipeline after a deploy.
+ */
 export async function monitoringCheckRun(ctx: Context): Promise<void> {
   const projectId = ctx.projectId();
+
+  if (flagBool(ctx.args, "all")) {
+    const checks = (await withSpinner("Loading synthetic checks", () =>
+      api.monitoringChecks(ctx.client, projectId),
+    )).filter((c) => c.enabled);
+    const runs: Array<{ check: api.MonitoringCheck; result: Record<string, unknown> }> = [];
+    for (const check of checks) {
+      const result = await withSpinner(`Running ${check.name}`, () =>
+        api.runMonitoringCheck(ctx.client, projectId, check._id),
+      );
+      runs.push({ check, result });
+    }
+    const failed = runs.filter((r) => !checkPassed(r.result));
+    const summary = {
+      total: runs.length,
+      passed: runs.length - failed.length,
+      failed: failed.length,
+      results: runs.map((r) => ({ id: r.check._id, name: r.check.name, ...r.result })),
+    };
+    emit(summary, () => {
+      for (const { check, result } of runs) {
+        if (checkPassed(result)) line(`  ${accent("pass")} ${check.name} ${dim(`(${String(result["statusCode"] ?? "")} in ${String(result["latencyMs"] ?? "?")}ms)`)}`);
+        else line(`  ${red("fail")} ${check.name} ${dim(String(result["error"] ?? result["statusCode"] ?? "unknown"))}`);
+      }
+      if (runs.length === 0) warn("No enabled checks. Generate them from the spec: octri monitoring checks generate");
+      else if (failed.length === 0) success(`All ${runs.length} check(s) passed.`);
+      else warn(`${failed.length} of ${runs.length} check(s) failed.`);
+    });
+    // No enabled checks also fails: a gate that runs nothing proves nothing,
+    // and a project whose checks were never set up should not pass CI.
+    if (failed.length > 0 || runs.length === 0) process.exitCode = 1;
+    return;
+  }
+
   const checkId = requireArg(ctx, "octri monitoring checks run <id>");
   const result = await withSpinner("Running check", () =>
     api.runMonitoringCheck(ctx.client, projectId, checkId),
   );
   emit(result, () => {
-    const ok = result["ok"] === true || result["up"] === true;
-    if (ok) success(`Check passed ${dim(`(${String(result["statusCode"] ?? "")} in ${String(result["latencyMs"] ?? "?")}ms)`)}`);
+    if (checkPassed(result)) success(`Check passed ${dim(`(${String(result["statusCode"] ?? "")} in ${String(result["latencyMs"] ?? "?")}ms)`)}`);
     else warn(`Check failed: ${String(result["error"] ?? result["statusCode"] ?? "unknown")}`);
   });
+  if (!checkPassed(result)) process.exitCode = 1;
 }
 
 export async function monitoringCheckGenerate(ctx: Context): Promise<void> {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cookieFrom, sessionCookieFrom } from "./client.js";
+import { ApiError, cookieFrom, OctriClient, SESSION_ONLY_MESSAGE, sessionCookieFrom } from "./client.js";
 import { normalizeApiUrl } from "./config.js";
 
 function responseWith(cookies: readonly string[]): Response {
@@ -65,5 +65,37 @@ test("assertPlainPath refuses a path that would change route, and allows a query
   }
   for (const path of ["/projects/p/mcp/package/download?registry=pypi", "/projects/p/docs/v1.2.0", "/projects/p/a..b"]) {
     assert.doesNotThrow(() => assertPlainPath(path), path);
+  }
+});
+
+test("a key-only caller is told a session-only route needs a sign-in, not that no token was sent", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "No token provided." } }), {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    });
+  const settings = {
+    profile: "test",
+    apiUrl: "https://api.example.test/api/v1",
+    accessToken: undefined,
+    refreshToken: undefined,
+    apiKey: "ifk_example",
+    defaultProject: "p1",
+    defaultLanguages: [],
+  };
+  try {
+    await assert.rejects(new OctriClient(settings, false).request("/auth/me"), (err: unknown) => {
+      assert.ok(err instanceof ApiError);
+      assert.equal(err.code, "SESSION_REQUIRED");
+      assert.equal(err.message, SESSION_ONLY_MESSAGE);
+      return true;
+    });
+    // A rejected key keeps the server's own answer.
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ error: { code: "invalid_api_key", message: "API key not found." } }), { status: 401 });
+    await assert.rejects(new OctriClient(settings, false).request("/projects"), /API key not found/);
+  } finally {
+    globalThis.fetch = original;
   }
 });

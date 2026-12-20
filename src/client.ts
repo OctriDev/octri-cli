@@ -51,6 +51,10 @@ export class ApiError extends Error {
   }
 }
 
+/** What a key-only caller is told by a route that only a signed-in session can use. */
+export const SESSION_ONLY_MESSAGE =
+  "This command needs a signed-in session: an API key (OCTRI_API_KEY) only reaches the project API. Run `octri auth login`.";
+
 export class NotAuthenticatedError extends Error {
   constructor() {
     super("Not signed in. Run `octri auth login` first.");
@@ -296,6 +300,17 @@ export class OctriClient {
       const shaped = parsed as
         | { error?: { code?: string; message?: string } }
         | undefined;
+      // With only an API key, a route that answers "No token provided" is one
+      // of the dashboard's own (organisations, members, keys): a key cannot
+      // reach it, and saying "no token" read as though the key were ignored.
+      if (
+        response.status === 401 &&
+        shaped?.error?.code === "UNAUTHORIZED" &&
+        this.accessToken === undefined &&
+        this.settings.apiKey !== undefined
+      ) {
+        throw new ApiError(SESSION_ONLY_MESSAGE, response.status, "SESSION_REQUIRED", parsed, path);
+      }
       throw new ApiError(
         shaped?.error?.message ??
           (typeof parsed === "string" && parsed.length > 0

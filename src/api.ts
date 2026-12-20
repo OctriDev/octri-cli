@@ -3650,3 +3650,102 @@ export function summariseCoverage(coverage: TranslationCoverage): LanguageCovera
     return sum;
   });
 }
+
+// ─── MCP publish history and rollback ───────────────────────────────────────
+
+export interface McpListDiff {
+  added: string[];
+  removed: string[];
+  changed: string[];
+}
+
+export interface McpSnapshotDiff {
+  tools: McpListDiff;
+  prompts: McpListDiff;
+  resources: McpListDiff;
+  settings: string[];
+}
+
+export interface McpSourcesChanged {
+  sdkRelease: boolean;
+  docs: boolean;
+  signIn: boolean;
+}
+
+export interface McpHistoryEntry {
+  seq: number;
+  at: string;
+  by: string | null;
+  trigger: "publish" | "rollback" | "baseline";
+  restoredFrom?: number;
+  revision: number;
+  counts: { tools: number; prompts: number; resources: number };
+  diff: McpSnapshotDiff | null;
+  sourcesChanged: McpSourcesChanged | null;
+  current: boolean;
+}
+
+export interface McpHistory {
+  entries: McpHistoryEntry[];
+  revision: number;
+  hasMore: boolean;
+  keep: { publishes: number; days: number };
+}
+
+export interface McpRollbackPreview {
+  seq: number;
+  revision: number;
+  fromLive: McpSnapshotDiff;
+  fromSnapshot: McpSnapshotDiff;
+  sourcesChanged: McpSourcesChanged;
+  republish: { npm: boolean; pypi: boolean };
+}
+
+export interface McpRollbackResult {
+  seq: number;
+  restoredFrom: number;
+  revision: number;
+  tools: number;
+  sourcesChanged: McpSourcesChanged;
+  fromSnapshot: McpSnapshotDiff;
+  packages: { registry: "npm" | "pypi"; status: "publishing" | "failed"; version?: string; error?: string }[];
+}
+
+export const MCP_SNAPSHOT_TARGETS = ["npm", "pypi", "docker", "worker", "plugin"] as const;
+export type McpSnapshotTarget = (typeof MCP_SNAPSHOT_TARGETS)[number];
+
+export interface McpSnapshotArtifact {
+  target: McpSnapshotTarget;
+  fileName: string;
+  size: number;
+  sha256: string;
+}
+
+export function getMcpHistory(client: OctriClient, projectId: string, options: { limit?: number; before?: number } = {}): Promise<McpHistory> {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) query.set("limit", String(options.limit));
+  if (options.before !== undefined) query.set("before", String(options.before));
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+  return client.request(`/projects/${projectId}/mcp/history${suffix}`);
+}
+
+export function previewMcpRollback(client: OctriClient, projectId: string, seq: number): Promise<McpRollbackPreview> {
+  return client.request(`/projects/${projectId}/mcp/history/${seq}/preview`);
+}
+
+export function rollbackMcp(
+  client: OctriClient,
+  projectId: string,
+  seq: number,
+  input: { revision: number; republish?: { npm?: boolean; pypi?: boolean } },
+): Promise<McpRollbackResult> {
+  return client.request(`/projects/${projectId}/mcp/history/${seq}/rollback`, { method: "POST", body: input });
+}
+
+export function getMcpSnapshotArtifacts(client: OctriClient, projectId: string, seq: number): Promise<{ seq: number; artifacts: McpSnapshotArtifact[] }> {
+  return client.request(`/projects/${projectId}/mcp/history/${seq}/artifacts`);
+}
+
+export function downloadMcpSnapshotArtifact(client: OctriClient, projectId: string, seq: number, target: McpSnapshotTarget) {
+  return downloadBytes(client, `/projects/${projectId}/mcp/history/${seq}/artifacts/${target}`);
+}

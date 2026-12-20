@@ -22,6 +22,7 @@ import * as github from "./commands/github.js";
 import * as jobs from "./commands/jobs.js";
 import * as keys from "./commands/keys.js";
 import * as mcp from "./commands/mcp.js";
+import * as mcpHistory from "./commands/mcp-history.js";
 import * as mcpHosted from "./commands/mcp-hosted.js";
 import * as monitoring from "./commands/monitoring.js";
 import * as monitoringStatus from "./commands/monitoring-status.js";
@@ -163,6 +164,8 @@ export const ROUTES: Record<string, Handler> = {
   "mcp test": mcp.mcpTest,
   "mcp changes": mcpHosted.mcpChanges,
   "mcp outages": mcpHosted.mcpOutages,
+  "mcp history": mcpHistory.mcpHistory,
+  "mcp rollback": mcpHistory.mcpRollback,
 
   // webhooks
   webhooks: webhooks.webhooksList,
@@ -582,7 +585,7 @@ export function report(err: unknown): void {
         `  ${err.code}${err.status > 0 ? ` · HTTP ${err.status}` : ""} · ${err.path}`,
       ),
     );
-    if (err.status === 401) note("octri auth login");
+    if (err.status === 401 && err.code !== "SESSION_REQUIRED") note("octri auth login");
     if (err.status === 403) note("The plan or your role may not allow this.");
     if (err.code === "NETWORK") {
       note("Check the API is running: octri config list");

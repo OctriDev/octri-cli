@@ -19,6 +19,7 @@ import {
   monitoringSloSet,
   monitoringSlos,
 } from "./commands/monitoring-status.js";
+import { monitoringCheckRun } from "./commands/monitoring.js";
 import { PROXY_VARIABLES } from "./proxy.js";
 import { configureOutput } from "./ui/output.js";
 
@@ -408,4 +409,71 @@ test("docs releases refuses a page size past the API's cap before asking", async
     await assert.rejects(docsReleases(context(["docs", "releases", "--limit", "51"], false)), /1 to 50/);
     assert.equal(calls.length, 0);
   });
+});
+
+// ─── Synthetic check runs gate CI ─────────────────────────────────────────────
+
+const CHECK_BASE = { method: "GET", url: "https://api.example.test/health", intervalMinutes: 5, timeoutMs: 10000, source: "manual", createdAt: "2026-12-01T00:00:00.000Z" };
+
+test("checks run <id> sets exit code 1 when the check fails, 0 when it passes", async () => {
+  const before = process.exitCode;
+  try {
+    process.exitCode = 0;
+    await withApi({ "POST /projects/p1/monitoring/checks/c1/run": { ok: true, statusCode: 200, latencyMs: 12 } }, async () => {
+      await monitoringCheckRun(context(["monitoring", "checks", "run", "c1"]));
+    });
+    assert.equal(process.exitCode, 0);
+    await withApi({ "POST /projects/p1/monitoring/checks/c1/run": { ok: false, statusCode: 503, latencyMs: 12, error: "status 503 >= 400" } }, async () => {
+      await monitoringCheckRun(context(["monitoring", "checks", "run", "c1"]));
+    });
+    assert.equal(process.exitCode, 1);
+  } finally {
+    process.exitCode = before;
+  }
+});
+
+test("checks run --all runs every enabled check and fails if any one fails", async () => {
+  const before = process.exitCode;
+  try {
+    process.exitCode = 0;
+    const checks = {
+      items: [
+        { ...CHECK_BASE, _id: "c1", name: "health", enabled: true },
+        { ...CHECK_BASE, _id: "c2", name: "users", enabled: true },
+        { ...CHECK_BASE, _id: "c3", name: "paused", enabled: false },
+      ],
+    };
+    await withApi(
+      {
+        "GET /projects/p1/monitoring/checks": checks,
+        "POST /projects/p1/monitoring/checks/c1/run": { ok: true, statusCode: 200, latencyMs: 9 },
+        "POST /projects/p1/monitoring/checks/c2/run": { ok: false, statusCode: 500, latencyMs: 9, error: "status 500 >= 400" },
+      },
+      async (calls) => {
+        await monitoringCheckRun(context(["monitoring", "checks", "run", "--all"]));
+        const runs = calls.filter((c) => c.method === "POST").map((c) => c.path);
+        assert.deepEqual(runs, ["/projects/p1/monitoring/checks/c1/run", "/projects/p1/monitoring/checks/c2/run"]);
+      },
+    );
+    assert.equal(process.exitCode, 1);
+  } finally {
+    process.exitCode = before;
+  }
+});
+
+test("checks run --all fails when the project has no enabled checks", async () => {
+  const before = process.exitCode;
+  try {
+    process.exitCode = 0;
+    await withApi(
+      { "GET /projects/p1/monitoring/checks": { items: [{ ...CHECK_BASE, _id: "c3", name: "paused", enabled: false }] } },
+      async (calls) => {
+        await monitoringCheckRun(context(["monitoring", "checks", "run", "--all"]));
+        assert.equal(calls.filter((c) => c.method === "POST").length, 0);
+      },
+    );
+    assert.equal(process.exitCode, 1);
+  } finally {
+    process.exitCode = before;
+  }
 });

@@ -181,7 +181,7 @@ const GROUPS: Group[] = [
       { usage: "monitoring performance", description: "Slow transactions + N+1" },
       { usage: "monitoring releases", description: "Error rate per release" },
       { usage: "monitoring alerts", description: "Rules (create · delete · evaluate)" },
-      { usage: "monitoring checks", description: "Synthetics (run · generate)" },
+      { usage: "monitoring checks", description: "Synthetics (run · run --all · generate)" },
       {
         usage: "monitoring slos",
         description: "Targets vs the window (set <tx> --p95 · delete, --fail)",
@@ -314,6 +314,8 @@ const GROUPS: Group[] = [
       },
       { usage: "mcp changes", description: "What agents were told changed" },
       { usage: "mcp outages", description: "Tools behind a failing endpoint (--fail, also on unknown)" },
+      { usage: "mcp history", description: "MCP publishes, with what each changed (<seq> · --download <target>)" },
+      { usage: "mcp rollback <seq>", description: "Publish an earlier MCP publish again (--dry-run · --yes · --republish npm,pypi)" },
       {
         usage: "mcp workflows",
         description: "Guides turned into workflow tools (--guide, --stale)",

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+
+- `octri mcp history` lists each MCP publish, and `octri mcp rollback` puts an
+  earlier one back. The CLI's MCP server has tools for both.
+- `octri monitoring checks run <id>` exits 1 when the check fails. `--all` runs
+  every enabled check and exits 1 if any failed, or if none is enabled.
+- Global flags work before the command: `octri --project p1 sdk build` used to
+  print the help and exit 0.
+- With an API key set, a command that needs a signed-in user now says so.
+
 ## 1.1.0
 
 - `octri mcp serve` runs on MCP SDK v2 (`@modelcontextprotocol/server` in place
