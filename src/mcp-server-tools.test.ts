@@ -712,3 +712,28 @@ test("translations_status sums each language across the coverage grid", async ()
     ]);
   });
 });
+
+test("octri_wait_for_build waits for repository checks only when asked, within its timeout", async () => {
+  const build = {
+    id: "b1", version: "1.0.0", languages: ["go"], trigger: "manual", status: "ready",
+    createdAt: "2026-12-20T10:00:00.000Z",
+    artifacts: [{ languageId: "go", languageName: "Go", status: "ready", readiness: "checks_running" }],
+  };
+  const routes = { "GET /projects/p1/sdk/builds": { builds: [build], total: 1, page: 1, pageSize: 20 } };
+  await withServer({ allowPublish: false, allowDelete: false }, routes, async (client, calls) => {
+    const wait = (extra: Record<string, unknown>) =>
+      client.callTool({ name: "octri_wait_for_build", arguments: { build_id: "b1", ...extra } });
+
+    const plain = await wait({});
+    assert.notEqual(plain.isError, true);
+    const withoutChecks = calls.length;
+
+    const startedAt = Date.now();
+    const checked = await wait({ wait_for_checks: true, timeout_seconds: 1 });
+    assert.notEqual(checked.isError, true);
+    assert.match(JSON.stringify(checked.content), /checks_running/);
+    assert.ok(Date.now() - startedAt >= 900, "returned before its timeout while checks were running");
+    assert.ok(Date.now() - startedAt < 5_000, "waited past its timeout");
+    assert.ok(calls.length - withoutChecks >= withoutChecks);
+  });
+});

@@ -53,6 +53,36 @@ export type BuildStatus =
   | "partial"
   | "failed";
 
+/**
+ * Whether a built SDK is Ready, as the dashboard shows it. The server decides;
+ * null before the language is built, absent on an API older than this field.
+ */
+export type SdkReadiness =
+  | "ready"
+  | "checks_running"
+  | "checks_failed"
+  | "source_ready";
+
+/** What the staging repository's own checks said about an artifact. */
+export interface RepositoryCheck {
+  state: "pending" | "passed" | "failed";
+  commitSha: string;
+  /** Whether the staging repository still holds this artifact at this commit. */
+  staged: boolean;
+  total: number;
+  passed: number;
+  failed: number;
+  blockingFailures: {
+    stage: string;
+    name: string;
+    message: string;
+    url: string | null;
+  }[];
+  /** The run on the repository's host. */
+  url: string | null;
+  checkedAt: string | null;
+}
+
 export interface BuildArtifactSummary {
   languageId: string;
   languageName: string;
@@ -67,6 +97,10 @@ export interface BuildArtifactSummary {
   publishedVersion?: string;
   publishError?: string;
   generationVerification?: unknown;
+  readiness?: SdkReadiness | null;
+  repositoryCheck?: RepositoryCheck | null;
+  /** The open pull request that brings this SDK to its staging repository. */
+  pullRequestUrl?: string | null;
 }
 
 export interface Build {
@@ -93,6 +127,10 @@ export interface Artifact {
   publishedAt?: string;
   url?: string;
   generationVerification?: unknown;
+  readiness?: SdkReadiness | null;
+  repositoryCheck?: RepositoryCheck | null;
+  /** The open pull request that brings this SDK to its staging repository. */
+  pullRequestUrl?: string | null;
 }
 
 export interface SdkLanguage {
@@ -758,6 +796,52 @@ export async function watchBuild(
 
   if (last !== undefined) return last;
   throw new Error(`Build ${buildId} not found on this project.`);
+}
+
+/** Languages of a build whose staging repository is still running its checks. */
+export function runningChecks(build: Build): string[] {
+  return build.artifacts
+    .filter((a) => a.readiness === "checks_running")
+    .map((a) => a.languageId);
+}
+
+/** Whether an SDK is in an open pull request, so its checks have not started. */
+export function awaitingMerge(
+  artifact: Pick<BuildArtifactSummary, "readiness" | "pullRequestUrl">,
+): boolean {
+  return (
+    artifact.readiness === "source_ready" && typeof artifact.pullRequestUrl === "string"
+  );
+}
+
+/** The API notices a merge within about three minutes of being asked. */
+const MERGE_NOTICE_MS = 5 * 60_000;
+
+/**
+ * Waits for the staging repositories' checks of a finished build and returns
+ * its last state. An SDK in a pull request gets a few minutes for a merge to be
+ * noticed; one with no staging repository is not waited on.
+ */
+export async function waitForChecks(
+  client: OctriClient,
+  projectId: string,
+  build: Build,
+  { intervalMs = 15_000, timeoutMs = 30 * 60_000, onTick }: WatchOptions = {},
+): Promise<Build> {
+  const startedAt = Date.now();
+  let latest = build;
+  for (;;) {
+    const elapsed = Date.now() - startedAt;
+    const waiting =
+      runningChecks(latest).length > 0 ||
+      (elapsed < MERGE_NOTICE_MS && latest.artifacts.some(awaitingMerge));
+    if (!waiting || elapsed >= timeoutMs) return latest;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(intervalMs, timeoutMs - elapsed)),
+    );
+    latest = (await findBuild(client, projectId, build.id)) ?? latest;
+    onTick?.(latest);
+  }
 }
 
 // ─── Monitoring ───────────────────────────────────────────────────────────────

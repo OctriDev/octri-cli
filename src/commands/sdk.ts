@@ -543,6 +543,7 @@ export async function sdkBuilds(ctx: Context): Promise<void> {
         { header: "id", value: (b) => dim(b.id), flex: 8, minWidth: 24 },
         { header: "version", value: (b) => bold(b.version), flex: 4 },
         { header: "status", value: (b) => statusLabel(b.status), flex: 5 },
+        { header: "sdks", value: buildReadiness, flex: 2, minWidth: 20 },
         {
           header: "languages",
           value: (b) => b.artifacts.map(langChip).join(" "),
@@ -553,6 +554,11 @@ export async function sdkBuilds(ctx: Context): Promise<void> {
         { header: "when", value: (b) => relativeTime(b.createdAt), flex: 5 },
       ],
       { emptyMessage: "No builds yet. Run `octri sdk build --lang go`." },
+    );
+    printFailedChecks(
+      result.builds.flatMap((b) =>
+        b.artifacts.map((a) => ({ ...a, label: `${a.languageId} ${b.version}` })),
+      ),
     );
   });
 }
@@ -567,7 +573,11 @@ export async function sdkWatch(ctx: Context): Promise<void> {
   const existing = await api.findBuild(ctx.client, projectId, buildId);
   if (existing === undefined) throw new Error(`Build ${buildId} not found.`);
 
-  const build = await followBuild(ctx, projectId, buildId, existing.languages);
+  const build = await followChecks(
+    ctx,
+    projectId,
+    await followBuild(ctx, projectId, buildId, existing.languages),
+  );
   emit(build, () => undefined);
   if (build.status === "failed") process.exitCode = 1;
 }
@@ -587,6 +597,7 @@ export async function sdkArtifacts(ctx: Context): Promise<void> {
       [
         { header: "language", value: (a) => bold(a.language), flex: 4 },
         { header: "version", value: (a) => a.version, flex: 5 },
+        { header: "state", value: (a) => readinessLabel(a.readiness), flex: 4 },
         {
           header: "size",
           value: (a) => bytes(a.fileSizeBytes),
@@ -609,6 +620,7 @@ export async function sdkArtifacts(ctx: Context): Promise<void> {
       ],
       { emptyMessage: "No artifacts on this build." },
     );
+    printFailedChecks(artifacts.map((a) => ({ ...a, label: a.language })));
 
     // Full width below the table: a share link is only useful uncut.
     const shared = artifacts.filter((a) => a.shareUrl !== undefined);
@@ -800,6 +812,114 @@ export async function sdkReposInit(ctx: Context): Promise<void> {
 // ─── Shared internals ─────────────────────────────────────────────────────────
 
 // ─── Shared internals ─────────────────────────────────────────────────────────
+
+const READINESS_LABEL: Record<api.SdkReadiness, string> = {
+  ready: "Ready",
+  checks_running: "Checks running",
+  checks_failed: "Checks failed",
+  source_ready: "Source ready",
+};
+
+/** The dashboard's word for a built SDK; a dash before it is built. */
+export function readinessLabel(
+  readiness: api.SdkReadiness | null | undefined,
+): string {
+  if (readiness === null || readiness === undefined) return dim("-");
+  const label = READINESS_LABEL[readiness] ?? readiness;
+  switch (readiness) {
+    case "ready":
+      return green(label);
+    case "checks_running":
+      return cyan(label);
+    case "checks_failed":
+      return red(label);
+    default:
+      return dim(label);
+  }
+}
+
+/**
+ * A build's SDKs in one cell: the state that most needs attention, and how many
+ * of them are in it when they differ. `sdk artifacts` lists each one.
+ */
+export function buildReadiness(
+  build: Pick<api.Build, "artifacts">,
+): string {
+  const states = build.artifacts.flatMap((a) =>
+    a.readiness === undefined || a.readiness === null ? [] : [a.readiness],
+  );
+  const worst = (
+    ["checks_failed", "checks_running", "source_ready", "ready"] as const
+  ).find((state) => states.includes(state));
+  if (worst === undefined) return dim("-");
+  const count = states.filter((state) => state === worst).length;
+  return count === build.artifacts.length
+    ? readinessLabel(worst)
+    : `${readinessLabel(worst)} ${dim(`${count}/${build.artifacts.length}`)}`;
+}
+
+/** One line per failed SDK, with its run: a link is only useful uncut. */
+function printFailedChecks(
+  artifacts: readonly (Pick<api.Artifact, "readiness" | "repositoryCheck"> & {
+    label: string;
+  })[],
+): void {
+  const failed = artifacts.filter((a) => a.readiness === "checks_failed");
+  if (failed.length === 0) return;
+  heading("Checks failed");
+  for (const { label, repositoryCheck } of failed) {
+    const check = repositoryCheck?.staged === true ? repositoryCheck : undefined;
+    const stages = (check?.blockingFailures ?? []).map((f) => f.name).join(", ");
+    line(
+      `  ${bold(label)} ${[stages, check?.url ?? ""].filter((part) => part !== "").join(" ")}`,
+    );
+  }
+}
+
+/**
+ * With --wait-for-checks, waits for the staging repositories' checks and fails
+ * the command when one fails, does not finish in time, or cannot start because
+ * the SDK's pull request is not merged. Without it, `sdk watch` ends with the
+ * build.
+ */
+async function followChecks(
+  ctx: Context,
+  projectId: string,
+  build: api.Build,
+): Promise<api.Build> {
+  if (!flagBool(ctx.args, "wait-for-checks")) return build;
+  if (build.artifacts.every((a) => a.readiness === undefined)) {
+    throw new Error("This Octri API does not report repository checks yet.");
+  }
+  const minutes = flagNumber(ctx.args, "checks-timeout") ?? 30;
+  const waited = await withSpinner("Waiting for repository checks", () =>
+    api.waitForChecks(ctx.client, projectId, build, {
+      timeoutMs: minutes * 60_000,
+    }),
+  );
+  const built = waited.artifacts.filter((a) => a.status !== "failed");
+  for (const a of built) {
+    line(`  ${bold(a.languageId.padEnd(12))} ${readinessLabel(a.readiness)}`);
+  }
+  printFailedChecks(built.map((a) => ({ ...a, label: a.languageId })));
+
+  const running = api.runningChecks(waited);
+  if (running.length > 0) {
+    warn(`Checks are still running after ${minutes} minutes: ${running.join(", ")}.`);
+  }
+  const unmerged = built.filter(api.awaitingMerge);
+  for (const a of unmerged) {
+    warn(`${a.languageId}: merge ${a.pullRequestUrl ?? ""} to start its checks.`);
+  }
+  if (
+    running.length > 0 ||
+    unmerged.length > 0 ||
+    built.some((a) => a.readiness === "checks_failed")
+  ) {
+    process.exitCode = 1;
+  }
+  return waited;
+}
 
 /** Live per-language lane view, polled until every language settles. */
 async function followBuild(

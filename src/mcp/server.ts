@@ -208,25 +208,30 @@ function tools(options: ServeOptions): Tool[] {
     },
     {
       name: "octri_list_builds",
-      description: "Recent SDK builds with per-language status.",
+      description: "Recent SDK builds with per-language status. `readiness` per language is `ready`, `checks_running`, `checks_failed` or `source_ready`, as the dashboard shows it; `repositoryCheck` has the staging repository's run and failures.",
       inputSchema: schema({ page: { type: "number" } }),
     },
     {
       name: "octri_get_build",
       description:
-        "One build's current state, including each language's lifecycle phase and any failure message.",
+        "One build's current state, including each language's lifecycle phase and any failure message. `readiness` per language is `ready`, `checks_running`, `checks_failed` or `source_ready`, as the dashboard shows it; `repositoryCheck` has the staging repository's run and failures.",
       inputSchema: schema({ build_id: { type: "string" } }, ["build_id"]),
     },
     {
       name: "octri_wait_for_build",
       description:
-        "Block until every language of a build reaches a terminal state, then return the final per-language result. Use after octri_trigger_build.",
+        "Block until every language of a build reaches a terminal state, then return the final per-language result. Use after octri_trigger_build. It does not wait for the staging repositories' checks unless `wait_for_checks` is true.",
       inputSchema: schema(
         {
           build_id: { type: "string" },
           timeout_seconds: {
             type: "number",
             description: "Defaults to 1800 (30 minutes).",
+          },
+          wait_for_checks: {
+            type: "boolean",
+            description:
+              "Also wait, within the same timeout, while a staged SDK's `readiness` is `checks_running`. Off by default.",
           },
         },
         ["build_id"],
@@ -2060,12 +2065,18 @@ async function dispatch(
         typeof args.timeout_seconds === "number"
           ? args.timeout_seconds * 1_000
           : 30 * 60_000;
-      return api.watchBuild(
+      const projectId = projectOf(ctx, args);
+      const startedAt = Date.now();
+      const build = await api.watchBuild(
         client,
-        projectOf(ctx, args),
+        projectId,
         stringArg(args, "build_id"),
         { timeoutMs: timeout, intervalMs: 3_000 },
       );
+      if (args.wait_for_checks !== true) return build;
+      return api.waitForChecks(client, projectId, build, {
+        timeoutMs: timeout - (Date.now() - startedAt),
+      });
     }
 
     case "octri_retry_build": {

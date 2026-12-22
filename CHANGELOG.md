@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+- `octri sdk builds` and `octri sdk artifacts` show whether each SDK is Ready,
+  as the dashboard does: `Ready`, `Checks running`, `Checks failed` with a link
+  to the run, or `Source ready`. `--json` carries `readiness`,
+  `repositoryCheck` and `pullRequestUrl`.
+- `octri sdk watch <buildId> --wait-for-checks` also waits for the checks in
+  your SDK repositories, for 30 minutes unless `--checks-timeout <minutes>` says
+  otherwise. It exits 1 if a check fails, is still running at the timeout, or
+  the pull request is not merged. Without the flag, watch is unchanged.
+- The MCP tool `octri_wait_for_build` takes `wait_for_checks`, off by default.
+
 ## 1.2.0
 
 - `octri mcp history` lists each MCP publish, and `octri mcp rollback` puts an

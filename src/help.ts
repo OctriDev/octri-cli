@@ -98,14 +98,17 @@ const GROUPS: Group[] = [
         usage: "sdk build --lang go,rust",
         description: "Build + live lanes (--download, --detach)",
       },
-      { usage: "sdk builds", description: "Build history" },
+      {
+        usage: "sdk builds",
+        description: "Build history, and which SDKs are Ready",
+      },
       {
         usage: "sdk watch <buildId>",
-        description: "Attach to a running build",
+        description: "Attach to a running build (--wait-for-checks)",
       },
       {
         usage: "sdk artifacts [buildId]",
-        description: "Per-language artifacts and share links",
+        description: "Per-language artifacts, their state and share links",
       },
       {
         usage: "sdk download [buildId]",

@@ -40,6 +40,7 @@ const BOOLEAN_FLAGS = new Set([
   "dry-run",
   "publish",
   "wait",
+  "wait-for-checks",
   "raw",
   "include-body",
   "diff",
