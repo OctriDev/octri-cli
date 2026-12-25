@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.0
+
+- C# (`csharp`) and Elixir (`elixir`) work wherever a command takes a language.
+- `octri monitoring sources upload` also sends `.ex`, `.exs`, `.erl`, `.heex`,
+  `.fs`, `.vb`, `.razor` and `.cshtml` files. It skips `_build`, `deps` beside a
+  `mix.exs`, and `bin` and `obj` beside a .NET project file.
+
+## 1.4.0
+
+- `octri docs feedback set suggestEdits=true raiseIssue=true` turns the
+  "Suggest edits" and "Raise issue" links on docs pages on or off. Both links go
+  to your public repository, and Suggest edits also needs GitHub sync from it.
+  `enabled` sets the page feedback widget, like `on` and `off`.
+- `octri docs feedback` shows the two links as well. `--json` carries
+  `suggestEditsEnabled` and `raiseIssueEnabled`.
+- The MCP tool that updates docs settings takes `suggest_edits_enabled` and
+  `raise_issue_enabled`, and the one that reads them returns both.
+
 ## 1.3.0
 
 - `octri sdk builds` and `octri sdk artifacts` show whether each SDK is Ready,

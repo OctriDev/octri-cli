@@ -205,7 +205,7 @@ export async function uploadSourceMaps(options: UploadOptions): Promise<UploadRe
 }
 
 // ── Source bundles (compiled languages) ──────────────────────────────────────
-// Compiled stack frames (Go, Rust, Java/Kotlin, Swift, …) already carry their
+// Compiled stack frames (Go, Rust, Java/Kotlin, Swift, C#, Elixir, …) already carry their
 // original file + line, but a production binary ships without the source TEXT.
 // Uploading a source bundle per release lets the dashboard show the original
 // code at each frame, the compiled-language analog of source maps.
@@ -214,14 +214,27 @@ export async function uploadSourceMaps(options: UploadOptions): Promise<UploadRe
 export const SOURCE_EXTENSIONS = [
   ".go", ".rs", ".swift", ".java", ".kt", ".kts", ".scala",
   ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".m", ".mm",
-  ".cs", ".py", ".rb", ".php", ".js", ".jsx", ".ts", ".tsx", ".dart",
+  ".cs", ".fs", ".vb", ".razor", ".cshtml", ".ex", ".exs", ".heex", ".erl",
+  ".py", ".rb", ".php", ".js", ".jsx", ".ts", ".tsx", ".dart",
 ];
 
 // Dependency / build / VCS directories that never contain the user's own source.
 const SKIP_DIRS = new Set([
   "node_modules", ".git", "vendor", "target", "build", "dist", ".next",
-  ".dart_tool", "__pycache__", ".venv", "venv", ".gradle", "Pods", ".idea", ".vscode",
+  ".dart_tool", "__pycache__", ".venv", "venv", ".gradle", "Pods", ".idea", ".vscode", "_build",
 ]);
+
+/**
+ * Directories a build tool fills beside its project file. Elsewhere the same
+ * name holds source: a Dart, Ruby or Node project keeps its commands in `bin`.
+ */
+function toolDirs(entries: readonly { name: string }[]): ReadonlySet<string> {
+  const names = entries.map((entry) => entry.name);
+  return new Set([
+    ...(names.some((name) => /\.(?:cs|fs|vb)proj$/i.test(name)) ? ["bin", "obj"] : []),
+    ...(names.includes("mix.exs") ? ["deps"] : []),
+  ]);
+}
 
 export interface SourceUploadOptions {
   /** Monitoring base URL, e.g. https://monitoring.example.com. */
@@ -269,9 +282,12 @@ async function findSourceFiles(paths: string[], extensions: string[]): Promise<s
     }
     if (!stats.isDirectory()) return;
     const entries = await readdir(abs, { withFileTypes: true });
+    const generated = toolDirs(entries);
     await Promise.all(
       entries.map((entry) => {
-        if (entry.isDirectory() && SKIP_DIRS.has(entry.name)) return Promise.resolve();
+        if (entry.isDirectory() && (SKIP_DIRS.has(entry.name) || generated.has(entry.name))) {
+          return Promise.resolve();
+        }
         return walk(join(abs, entry.name));
       }),
     );

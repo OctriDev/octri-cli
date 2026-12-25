@@ -2539,6 +2539,10 @@ export interface DocsSettings {
   seo: Record<string, unknown>;
   socials: Record<string, unknown>;
   feedbackEnabled: boolean;
+  /** "Suggest edits" on pages synced from the public repository. */
+  suggestEditsEnabled: boolean;
+  /** "Raise issue", a new issue on the public repository. */
+  raiseIssueEnabled: boolean;
 }
 
 /** Per key: a key left out is unchanged. `socials.custom` replaces the whole list. */
@@ -2547,6 +2551,8 @@ export interface DocsSettingsPatch {
   seo?: Record<string, unknown>;
   socials?: Record<string, unknown>;
   feedbackEnabled?: boolean;
+  suggestEditsEnabled?: boolean;
+  raiseIssueEnabled?: boolean;
 }
 
 function docsSettingsOf(project: Record<string, unknown> | undefined): DocsSettings {
@@ -2559,6 +2565,8 @@ function docsSettingsOf(project: Record<string, unknown> | undefined): DocsSetti
     seo: record(project?.["seo"]),
     socials: record(project?.["socials"]),
     feedbackEnabled: project?.["feedbackEnabled"] === true,
+    suggestEditsEnabled: project?.["suggestEditsEnabled"] === true,
+    raiseIssueEnabled: project?.["raiseIssueEnabled"] === true,
   };
 }
 

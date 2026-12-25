@@ -1,8 +1,8 @@
 {
   "name": "@octri/cli",
-  "version": "1.3.0",
+  "version": "1.5.0",
   "mcpName": "dev.octri/cli",
-  "description": "Command line for Octri. Push OpenAPI specs, build SDKs in ten languages, publish docs, and triage the errors those SDKs report from production. Ships an MCP server so an AI assistant can run the same commands.",
+  "description": "Command line for Octri. Push OpenAPI specs, build SDKs in twelve languages, publish docs, and triage the errors those SDKs report from production. Ships an MCP server so an AI assistant can run the same commands.",
   "keywords": [
     "octri",
     "cli",

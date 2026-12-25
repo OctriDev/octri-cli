@@ -529,7 +529,7 @@ function tools(options: ServeOptions): Tool[] {
     {
       name: "octri_get_docs_settings",
       description:
-        "The docs site's appearance (`theme`), `seo`, `socials` links and whether the page feedback widget is on (`feedbackEnabled`).",
+        "The docs site's appearance (`theme`), `seo`, `socials` links, whether the page feedback widget is on (`feedbackEnabled`), and the page links to the public repository: `suggestEditsEnabled` (pages synced from it open their file in GitHub's editor) and `raiseIssueEnabled` (a new issue naming the page).",
       inputSchema: schema({}),
     },
     {
@@ -541,6 +541,8 @@ function tools(options: ServeOptions): Tool[] {
         seo: { type: "object" },
         socials: { type: "object" },
         feedback_enabled: { type: "boolean" },
+        suggest_edits_enabled: { type: "boolean" },
+        raise_issue_enabled: { type: "boolean" },
       }),
     },
     {
@@ -2265,8 +2267,12 @@ async function dispatch(
         if (value !== undefined) patch[section] = value;
       }
       if (typeof args.feedback_enabled === "boolean") patch.feedbackEnabled = args.feedback_enabled;
+      if (typeof args.suggest_edits_enabled === "boolean") patch.suggestEditsEnabled = args.suggest_edits_enabled;
+      if (typeof args.raise_issue_enabled === "boolean") patch.raiseIssueEnabled = args.raise_issue_enabled;
       if (Object.keys(patch).length === 0) {
-        throw new Error("Send at least one of theme, seo, socials or feedback_enabled.");
+        throw new Error(
+          "Send at least one of theme, seo, socials, feedback_enabled, suggest_edits_enabled or raise_issue_enabled.",
+        );
       }
       const saved = await api.updateDocsSettings(client, projectOf(ctx, args), patch);
       // Theme and SEO keys the API does not know are dropped without an error.

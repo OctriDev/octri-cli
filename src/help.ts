@@ -263,7 +263,10 @@ const GROUPS: Group[] = [
         usage: "docs socials",
         description: "Social links (set github=<url> · custom=@links.json)",
       },
-      { usage: "docs feedback", description: "Page feedback widget (on · off)" },
+      {
+        usage: "docs feedback",
+        description: "Page feedback (on · off · set suggestEdits=true raiseIssue=true)",
+      },
       {
         usage: "docs playground",
         description: "API playground (set enabled=true baseUrl=…)",

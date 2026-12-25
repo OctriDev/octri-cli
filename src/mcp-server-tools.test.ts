@@ -275,6 +275,7 @@ const CLI_TOOLS: Record<string, string> = {
   "docs feedback show": "octri_get_docs_settings",
   "docs feedback on": "octri_set_docs_settings",
   "docs feedback off": "octri_set_docs_settings",
+  "docs feedback set": "octri_set_docs_settings",
   "docs playground show": "octri_get_playground",
   "docs playground set": "octri_set_playground",
   "docs custom-code show": "octri_get_custom_code",

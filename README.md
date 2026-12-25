@@ -5,7 +5,7 @@ does: push a spec, build SDKs, publish docs, and work through the errors those
 SDKs report from production.
 
 Octri takes an OpenAPI spec and gives you a documentation site, client libraries
-in ten languages, an MCP server, and monitoring for the API behind all of it.
+in twelve languages, an MCP server, and monitoring for the API behind all of it.
 See [octri.dev](https://octri.dev).
 
 Node 20 or newer.
@@ -310,7 +310,7 @@ assistant can read the message and correct itself.
 | Product | What it does |
 |---|---|
 | [API Studio](https://octri.dev/api-studio) | Your OpenAPI spec becomes a hosted documentation site with a live request playground, editable page by page. |
-| [SDK Studio](https://octri.dev/sdk-studio) | The same spec becomes client libraries for ten languages, versioned and released together. |
+| [SDK Studio](https://octri.dev/sdk-studio) | The same spec becomes client libraries for twelve languages, versioned and released together. |
 | [MCP](https://octri.dev/mcp) | Your endpoints and docs become tools an AI assistant can call, generated from the same spec. |
 | [Monitoring](https://octri.dev/monitoring) | Errors, traces, uptime and releases for the API, joined to the SDK calls that reached it. |
 

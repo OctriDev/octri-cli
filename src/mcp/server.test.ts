@@ -208,12 +208,16 @@ test("octri_set_docs_settings sends the camelCase patch and names theme keys the
       arguments: {
         theme: { primaryColor: "#ff6a00", primaryColour: "#ff6a00" },
         feedback_enabled: true,
+        suggest_edits_enabled: true,
+        raise_issue_enabled: false,
       },
     });
     assert.equal(result.isError, undefined, text(result));
     assert.deepEqual(patch, {
       theme: { primaryColor: "#ff6a00", primaryColour: "#ff6a00" },
       feedbackEnabled: true,
+      suggestEditsEnabled: true,
+      raiseIssueEnabled: false,
     });
     assert.deepEqual((JSON.parse(text(result)) as { ignored?: string[] }).ignored, [
       "theme.primaryColour",

@@ -395,6 +395,7 @@ export const SUBROUTES: Record<string, SubGroup> = {
       show: docsSettings.docsFeedback,
       on: docsSettings.docsFeedbackOn,
       off: docsSettings.docsFeedbackOff,
+      set: docsSettings.docsFeedbackSet,
     },
   },
   "docs playground": {

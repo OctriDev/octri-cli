@@ -10,6 +10,7 @@ import { componentNameFromFile } from "./commands/components.js";
 import { docsButtonAdd, docsNavSet, docsRedirectAdd, navFromFile } from "./commands/docs.js";
 import {
   docsCustomCodeSet,
+  docsFeedbackSet,
   docsPlaygroundSet,
   docsThemeSet,
   parseAssignments,
@@ -681,6 +682,40 @@ test("docs theme set patches only the theme with the keys as typed", async () =>
       });
     },
   );
+});
+
+test("docs feedback set saves the page link switches under their stored names", async () => {
+  await withApi(
+    {
+      "PATCH /projects/p1": (call: Call) => ({
+        project: { theme: {}, seo: {}, socials: {}, ...(call.body as object) },
+      }),
+    },
+    async (calls) => {
+      await docsFeedbackSet(
+        context(["docs", "feedback", "set", "suggestEdits=true", "raiseIssue=false", "enabled=true"]),
+      );
+      assert.deepEqual(writes(calls, "PATCH")[0]?.body, {
+        suggestEditsEnabled: true,
+        raiseIssueEnabled: false,
+        feedbackEnabled: true,
+      });
+    },
+  );
+});
+
+test("docs feedback set refuses an unknown key and a value that is not true or false", async () => {
+  await withApi({}, async (calls) => {
+    await assert.rejects(
+      docsFeedbackSet(context(["docs", "feedback", "set", "editLinks=true"])),
+      /Unknown feedback key "editLinks"/,
+    );
+    await assert.rejects(
+      docsFeedbackSet(context(["docs", "feedback", "set", "raiseIssue=yes"])),
+      /raiseIssue takes true or false/,
+    );
+    assert.equal(writes(calls, "PATCH").length, 0);
+  });
 });
 
 test("docs playground set sends defaultAuth whole, merged onto the saved half", async () => {

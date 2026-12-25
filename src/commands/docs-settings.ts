@@ -197,25 +197,72 @@ export function docsSocialsSet(ctx: Context): Promise<void> {
 
 // ─── Feedback widget ──────────────────────────────────────────────────────────
 
+/** The `set` keys, named as in octri.json's `feedback`, and the setting each one saves. */
+const FEEDBACK_KEYS = {
+  enabled: "feedbackEnabled",
+  suggestEdits: "suggestEditsEnabled",
+  raiseIssue: "raiseIssueEnabled",
+} as const;
+
+type FeedbackKey = keyof typeof FEEDBACK_KEYS;
+
+const FEEDBACK_SET_USAGE = "octri docs feedback set key=true|false … (enabled, suggestEdits, raiseIssue)";
+
+function feedbackOutput(projectId: string, settings: api.DocsSettings): Record<string, unknown> {
+  return {
+    projectId,
+    feedbackEnabled: settings.feedbackEnabled,
+    suggestEditsEnabled: settings.suggestEditsEnabled,
+    raiseIssueEnabled: settings.raiseIssueEnabled,
+  };
+}
+
 export async function docsFeedback(ctx: Context): Promise<void> {
   const projectId = ctx.projectId();
   const settings = await withSpinner("Loading feedback", () =>
     api.getDocsSettings(ctx.client, projectId),
   );
-  emit({ projectId, feedbackEnabled: settings.feedbackEnabled }, () => {
+  emit(feedbackOutput(projectId, settings), () => {
     heading("Page feedback");
-    keyValues([["widget", display(settings.feedbackEnabled)]]);
+    keyValues([
+      ["widget", display(settings.feedbackEnabled)],
+      ["suggestEdits", display(settings.suggestEditsEnabled)],
+      ["raiseIssue", display(settings.raiseIssueEnabled)],
+    ]);
     note(`octri docs feedback ${settings.feedbackEnabled ? "off" : "on"}`);
+    note("octri docs feedback set suggestEdits=true raiseIssue=true");
   });
+}
+
+async function saveFeedback(ctx: Context, patch: api.DocsSettingsPatch): Promise<api.DocsSettings> {
+  return withSpinner("Saving feedback", () => api.updateDocsSettings(ctx.client, ctx.projectId(), patch));
 }
 
 async function setFeedback(ctx: Context, enabled: boolean): Promise<void> {
   const projectId = ctx.projectId();
-  const saved = await withSpinner("Saving feedback", () =>
-    api.updateDocsSettings(ctx.client, projectId, { feedbackEnabled: enabled }),
-  );
-  emit({ projectId, feedbackEnabled: saved.feedbackEnabled }, () =>
+  const saved = await saveFeedback(ctx, { feedbackEnabled: enabled });
+  emit(feedbackOutput(projectId, saved), () =>
     success(`Page feedback is ${saved.feedbackEnabled ? "on" : "off"}.`),
+  );
+}
+
+/**
+ * `octri docs feedback set suggestEdits=true raiseIssue=false`. Both links go to
+ * the public repository link in the docs appearance (`repoUrl`), and Suggest
+ * edits also needs GitHub sync from that same repository.
+ */
+export async function docsFeedbackSet(ctx: Context): Promise<void> {
+  const projectId = ctx.projectId();
+  const assignments = assignmentsOf(ctx, FEEDBACK_SET_USAGE);
+  const patch: api.DocsSettingsPatch = {};
+  for (const [key, value] of Object.entries(assignments)) {
+    if (!(key in FEEDBACK_KEYS)) throw new Error(`Unknown feedback key "${key}". Usage: ${FEEDBACK_SET_USAGE}`);
+    if (typeof value !== "boolean") throw new Error(`${key} takes true or false.`);
+    patch[FEEDBACK_KEYS[key as FeedbackKey]] = value;
+  }
+  const saved = await saveFeedback(ctx, patch);
+  emit(feedbackOutput(projectId, saved), () =>
+    success(`Saved ${Object.keys(assignments).map((key) => bold(key)).join(", ")}. Live on the docs site now.`),
   );
 }
 
